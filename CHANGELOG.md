@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Gothic storybook style (Art tab): elongated, expressive characters in distressed gouache, framed by black thorny trees, with golden swirls, misty teal and forest green, warm amber light and gold corner filigree.
+
 ## 1.4.0 — 2026-11-12
 
 ### Added

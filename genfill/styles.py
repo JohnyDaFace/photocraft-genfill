@@ -278,6 +278,12 @@ DEFAULT_STYLES: list[tuple[str, str]] = [
     ("Low-poly",
      "Low-poly 3D model render: people, buildings and ground all made of large visible flat triangular polygons "
      "with sharp faceted edges, each facet a single flat colour, like a stylised 3D game from 2015."),
+    # "the subject" on purpose: "a large character" added one, "everyone" added a crowd
+    ("Gothic storybook",
+     "Gothic storybook illustration with distressed gouache texture, the subject drawn large, elongated and "
+     "angular with an expressive face and rich colour, framed by bold black silhouettes of twisted thorny trees, "
+     "curling golden swirls in misty teal and forest-green air, warm amber light, gold filigree "
+     "corners."),
     # design: graphic looks from art and design movements
     ("Art Deco",
      "Art Deco illustration, bold symmetrical geometric shapes, sunburst and stepped patterns, black, cream and "
@@ -323,7 +329,7 @@ ART = {"Anime", "Japanese ink", "Watercolour", "Oil painting", "Pencil sketch", 
        "Comic book", "3D animation",
        "Fantasy art", "Neon cyberpunk", "Toy figure", "Claymation", "Pixel art", "Stained glass", "Retro 80s",
        "Surreal", "Gouache", "Charcoal", "Ink illustration", "Impressionism", "Manga", "Chibi", "Picture book",
-       "Gongbi", "Low-poly"}
+       "Gongbi", "Low-poly", "Gothic storybook"}
 DESIGN = {"Art Deco", "Art Nouveau", "Bauhaus", "Minimalist", "Vintage poster"}
 PORTRAIT = {"Editorial", "Corporate headshot", "Actor headshot", "Rembrandt light", "Beauty light",
             "Split light", "Rim light", "Window light", "Colour gels", "B&W portrait", "Colour backdrop"}

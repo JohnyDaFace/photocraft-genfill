@@ -346,7 +346,8 @@ versions that keep its layout and vary the details; the one you picked stays as 
 - **Art**: Anime, Japanese ink, Watercolour, Oil painting, Pencil sketch, Caricature drawing, Comic book,
   3D animation, Fantasy art,
   Neon cyberpunk, Toy figure, Claymation, Pixel art, Stained glass, Retro 80s, Surreal, Gouache, Charcoal,
-  Ink illustration, Impressionism, Manga, Chibi, Picture book, Gongbi, Low-poly.
+  Ink illustration, Impressionism, Manga, Chibi, Picture book, Gongbi, Low-poly, Gothic storybook (elongated
+  characters in gouache among black thorny trees, golden swirls and misty teal light, like a dark fairy-tale card).
 - **Design**: Art Deco, Art Nouveau, Bauhaus, Minimalist, Vintage poster: graphic looks from design movements.
 - **Eras**: Victorian, 1920s, 1950s, 1970s, Retro-futurism, Future: the clothes, the setting and the photography of the time.
 

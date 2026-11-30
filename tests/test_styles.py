@@ -254,3 +254,11 @@ def test_style_tiles_grow_with_display_scaling(monkeypatch):
     monkeypatch.setattr(dpi, "SCALE", 1.5)
     side, cols, view = style_panel.grid_size(round(1920 * 1.5), 1500, 40)
     assert side == round(at_100[0] * 1.5) and cols == at_100[1] and view == round(at_100[2] * 1.5)  # just sharper
+
+
+def test_gothic_storybook_is_an_art_style_about_the_subject_only():
+    from genfill.style_panel import tab_of
+    text = styles.text_for("Gothic storybook")
+    assert tab_of("Gothic storybook", styles.DEFAULT_STYLES) == "Art"
+    assert "the subject" in text and "everyone" not in text and "character" not in text  # those added people
+    assert styles.styled("a swamp witch", "Gothic storybook") == f"{text} a swamp witch"
