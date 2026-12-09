@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from . import custom_workflow, depth, imaging, presets, results_store, settings as settings_file, styles
@@ -66,6 +67,8 @@ class Job:
     create: bool = False              # a new picture from the prompt alone (`base` is a blank of its size)
     custom: bool = False              # may run your own workflow (Settings) instead of GenFill's (Generate, Create)
     second_reference: Image.Image | None = None  # optional Create image 2; `reference` is image 1
+    loras: bool = True                # with your LoRAs (Settings); also for More like this
+    shown: Image.Image | None = None  # a fill shows the model this as its reference instead of the pre-filled source
 
 
 @dataclass
@@ -195,6 +198,8 @@ def _candidates(job: Job, settings: Settings, status: Status, progress: Progress
                 start: Image.Image | None = None, denoise: float = 1.0) -> list[Image.Image]:
     """Run the model `count` times with different seeds. `start` (a previous result) + `denoise` < 1
     redraws only part of it: variations close to that result."""
+    if not job.loras:
+        settings = replace(settings, loras=[])
     src = start if start is not None else job.base
     edit = job.mask is None
     # A fill works on a crop around the selection when that gives it more pixels than the whole picture
@@ -254,6 +259,11 @@ def _candidates(job: Job, settings: Settings, status: Status, progress: Progress
     if create_image_refs and job.second_reference is not None:
         refs.append(comfy.upload(job.second_reference if raw_create_ref else
                                  _reference_upload(job.second_reference, settings.megapixels), "genfill_ref2.png"))
+    shown_name = None
+    if job.shown is not None and start is None and not edit and not own:
+        shown = job.shown.convert("RGB")
+        shown_name = comfy.upload(shown.resize(imaging.working_size(shown.width, shown.height, settings.megapixels),
+                                               Image.LANCZOS), "genfill_shown.png")
     who = "your workflow" if own else fam.label.split(' (')[0]
     left_out = "" if job.reference is None or reference_is_picture else \
         ("It takes no reference picture, so the reference is left out." if own and not refs else
@@ -311,7 +321,7 @@ def _candidates(job: Job, settings: Settings, status: Status, progress: Progress
             out.putalpha(job.base.getchannel("A"))  # transparent stays transparent
         else:
             wf = build_fill_workflow(src_name, mask_name, job.prompt, seed, settings.steps, ww, wh,
-                                     settings.workflow_models, extra_refs=refs, denoise=denoise)
+                                     settings.workflow_models, ref_name=shown_name, extra_refs=refs, denoise=denoise)
             out = comfy.run(wf, on_progress, cancel)
             if crop:  # back into the full picture; outside the crop it is the picture itself
                 full = prepared.copy()
@@ -417,8 +427,9 @@ def _mask_layer(mask: Image.Image) -> Image.Image:
 
 
 def find(what: str, settings: Settings, status: Status, progress: Progress, cancel, pc=None, comfy=None,
-         label: str | None = None):
-    """(doc, image, mask): everything in the picture that matches `what`, found by SAM 3."""
+         label: str | None = None, exact: bool = False):
+    """(doc, image, mask): everything in the picture that matches `what`, found by SAM 3. `exact`: BiRefNet
+    then traces each thing's real shape (see _exact_shapes), when ComfyUI has a background removal model."""
     what, label = what.strip(), (label or what).strip()
     if not what:
         raise UserFacingError("Type what to select first, for example 'the dog', 'sky' or 'people'.")
@@ -427,13 +438,69 @@ def find(what: str, settings: Settings, status: Status, progress: Progress, canc
         status("Reading the image from PhotoCraft…")
         doc, image = _read(pc)
         status(f"Looking for {label} with SAM 3… (the first time loads the model)")
-        mask = _segment(_flat(image), what, settings, progress, cancel, comfy)
+        rgb = _flat(image)
+        if exact and not comfy.check_cutout():
+            masks = _segment_each(rgb, what, settings, cancel, comfy)
+            status(f"Tracing the exact shape of {label}…")
+            mask = _exact_shapes(rgb, masks, settings, cancel, comfy) if masks else Image.new("L", rgb.size, 0)
+        else:
+            mask = _segment(rgb, what, settings, progress, cancel, comfy)
     except (PhotoCraftError, ComfyError) as e:
         raise UserFacingError(str(e)) from e
     if not mask.point(lambda v: 255 if v > 127 else 0).getbbox():
         raise UserFacingError(f"Couldn't find {label} in the picture. Try a simpler word, like 'person', 'car', "
                               "'dog' or 'sky'.")
     return doc, image, mask
+
+
+# SAM 3 knows WHAT a thing is but outlines it roughly: a bicycle comes with the wall seen through its
+# wheels. BiRefNet traces exact shapes, holes included, but only of "the main subject". So each thing SAM 3
+# found is cropped (then it IS the main subject), BiRefNet traces it, and only what lies inside SAM 3's
+# outline is kept. When BiRefNet clearly traced something else, SAM 3's outline stays.
+SHAPE_MARGIN = 0.15     # crop round each thing, as a share of its size on each side
+SHAPE_MAX = 8           # the biggest this many things are traced (a crowd of 20 people would take long)
+SHAPE_MIN_AREA = 0.002  # smaller things (as a share of the picture) keep SAM 3's outline
+SHAPE_INSIDE = 0.6      # this much of BiRefNet's shape must lie inside SAM 3's, or it traced something else
+SHAPE_KEEP = 0.1        # and keep at least this much of SAM 3's thing
+
+
+def _exact_shapes(rgb: Image.Image, masks: list[Image.Image], settings: Settings, cancel, comfy) -> Image.Image:
+    """One mask (picture-sized L) of the things SAM 3 found, each in the shape BiRefNet traces for it."""
+    model = comfy.cutout_model()
+    areas = [int((np.asarray(m) > 127).sum()) for m in masks]
+    traced = set(sorted(range(len(masks)), key=lambda i: -areas[i])[:SHAPE_MAX])
+    out = np.zeros((rgb.height, rgb.width), np.uint8)
+    for i, m in enumerate(masks):
+        if i in traced and areas[i] >= SHAPE_MIN_AREA * rgb.width * rgb.height:
+            m = _exact_shape(rgb, m, model, settings, cancel, comfy)
+        out = np.maximum(out, np.asarray(m.convert("L")))
+    return Image.fromarray(out)
+
+
+def _exact_shape(rgb: Image.Image, sam: Image.Image, model: str, settings: Settings, cancel,
+                 comfy) -> Image.Image:
+    x0, y0, x1, y1 = sam.point(lambda v: 255 if v > 127 else 0).getbbox()
+    mx, my = round((x1 - x0) * SHAPE_MARGIN), round((y1 - y0) * SHAPE_MARGIN)
+    box = (max(0, x0 - mx), max(0, y0 - my), min(rgb.width, x1 + mx), min(rgb.height, y1 + my))
+    crop = rgb.crop(box)
+    ww, wh = imaging.working_size(crop.width, crop.height, settings.megapixels)
+    name = comfy.upload(crop.resize((ww, wh), Image.LANCZOS), "genfill_shape.png")
+    cut = comfy.run(build_cutout_workflow(name, model), lambda _f: None, cancel)
+    traced = np.asarray(cut.getchannel("R").resize(crop.size, Image.BILINEAR))
+    found = sam.crop(box).point(lambda v: 255 if v > 127 else 0)
+    # SAM 3's outline, a little grown so thin edges BiRefNet traces aren't clipped (worked out small: fast)
+    s = min(1.0, 512 / max(found.size))
+    small = found.resize((max(1, round(found.width * s)), max(1, round(found.height * s))), Image.NEAREST)
+    inside = np.asarray(small.filter(ImageFilter.MaxFilter(5)).resize(found.size, Image.NEAREST)) > 0
+    shape = traced > 127
+    if not shape.any() or (shape & inside).sum() / shape.sum() < SHAPE_INSIDE:
+        return sam  # BiRefNet traced something else in the crop
+    kept = np.where(inside, traced, 0).astype(np.uint8)
+    if (kept > 127).sum() < SHAPE_KEEP * (np.asarray(found) > 0).sum():
+        return sam
+    full = Image.new("L", rgb.size, 0)
+    full.paste(Image.fromarray(kept), box[:2])
+    return full
 
 
 def _segment(rgb: Image.Image, what: str, settings: Settings, progress: Progress, cancel, comfy) -> Image.Image:
@@ -667,7 +734,7 @@ def select_things(what: str, settings: Settings, status: Status, progress: Progr
                   label: str | None = None) -> str:
     """Select everything that matches `what` in PhotoCraft."""
     pc, comfy = _clients(settings, pc, comfy)
-    _, _, mask = find(what, settings, status, progress, cancel, pc, comfy, label)
+    _, _, mask = find(what, settings, status, progress, cancel, pc, comfy, label, exact=True)
     status("Selecting in PhotoCraft…")
     _select(pc, settings, mask)
     return f"Selected {label or what.strip()}"
@@ -679,7 +746,7 @@ def remove_things(what: str, settings: Settings, status: Status, progress: Progr
     Removal). Only the found shapes are redrawn, not the rectangle around them."""
     pc, comfy = _clients(settings, pc, comfy)
     label = (label or what).strip()
-    _, _, mask = find(what, settings, status, progress, cancel, pc, comfy, label)
+    _, _, mask = find(what, settings, status, progress, cancel, pc, comfy, label, exact=True)
     status("Selecting in PhotoCraft…")
     _select(pc, settings, mask)
     return generate(label, settings, status, progress, cancel, pc=pc, comfy=comfy, count=count, remove=True,
@@ -687,16 +754,16 @@ def remove_things(what: str, settings: Settings, status: Status, progress: Progr
 
 
 def remove_background(what: str, settings: Settings, status: Status, progress: Progress, cancel, pc=None,
-                      comfy=None) -> str:
-    """Keep only `what` (nothing typed: the main subject, found by BiRefNet): a layer mask on the active
-    layer hides the rest (nothing is deleted). Where the edge is see-through (hair, fur), the layer is masked
-    to the solid part and a "GenFill clean edges" layer above it carries the edge in the subject's own colour,
-    without the old background mixed in."""
+                      comfy=None, soft_edges: bool = False) -> str:
+    """Keep only `what` (nothing typed: the main subject, found by BiRefNet; `soft_edges`: its soft-edge
+    model, for hair and fur): a layer mask on the active layer hides the rest (nothing is deleted). Where the
+    edge is see-through, the layer is masked to the solid part and a "GenFill clean edges" layer above it
+    carries the edge in the subject's own colour, without the old background mixed in."""
     pc, comfy = _clients(settings, pc, comfy)
     if what.strip():
-        _, image, mask = find(what, settings, status, progress, cancel, pc, comfy)
+        _, image, mask = find(what, settings, status, progress, cancel, pc, comfy, exact=True)
     else:
-        image, mask = _main_subject(settings, status, progress, cancel, pc, comfy)
+        image, mask = _main_subject(settings, status, progress, cancel, pc, comfy, soft_edges)
     status("Cleaning the colour at the edges…")
     core, edges = imaging.clean_edges(_flat(image), mask)
     status("Masking the layer in PhotoCraft…")
@@ -711,24 +778,25 @@ def remove_background(what: str, settings: Settings, status: Status, progress: P
                 pc.place_layer(rel, "GenFill clean edges", masked=False)
     except PhotoCraftError as e:
         raise UserFacingError(str(e)) from e
-    return f"Background removed, kept {what.strip() or 'the main subject'}"
+    kept = what.strip() or ("the main subject (soft edges)" if soft_edges else "the main subject")
+    return f"Background removed, kept {kept}"
 
 
-def _main_subject(settings: Settings, status: Status, progress: Progress, cancel, pc,
-                  comfy) -> tuple[Image.Image, Image.Image]:
+def _main_subject(settings: Settings, status: Status, progress: Progress, cancel, pc, comfy,
+                  soft_edges: bool = False) -> tuple[Image.Image, Image.Image]:
     """(image, mask): the picture and BiRefNet's mask (picture-sized L) of its main subject."""
     try:
         status("Reading the image from PhotoCraft…")
         _, image = _read(pc)
         comfy.check()
-        problems = comfy.check_cutout()
+        problems = comfy.check_cutout(soft_edges)
         if problems:
             raise UserFacingError(problems[0])
         status("Finding the main subject… (the first time loads the model)")
         rgb = _flat(image)
         ww, wh = imaging.working_size(rgb.width, rgb.height, settings.megapixels)
         name = comfy.upload(rgb.resize((ww, wh), Image.LANCZOS), "genfill_cutout.png")
-        wf = build_cutout_workflow(name, comfy.cutout_model())
+        wf = build_cutout_workflow(name, comfy.cutout_model(soft_edges))
         mask = comfy.run(wf, progress, cancel).getchannel("R").resize(rgb.size, Image.BILINEAR)
     except (PhotoCraftError, ComfyError) as e:
         raise UserFacingError(str(e)) from e
@@ -1047,7 +1115,15 @@ def expand(choice: str, prompt: str, settings: Settings, status: Status, progres
         base = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         base.paste(image, (ox, oy))
         box = (0, 0, W, H)
-        job = Job(base, imaging.fill_mask(base, box), box, prompt.strip())
+        # Without your LoRAs: one trained on something else (people, a style) painted its own picture into
+        # the new sides, the same one for every seed (a crowd beside a lighthouse in 3 of 4 versions; 0 of 4
+        # without it). Expand should only continue the photo.
+        # The model is shown the photo in place on plain grey, not the canvas with its blurry pre-fill: shown
+        # that, it copied the blur into the new sides (6 of 8 versions). Shown the photo alone (another shape),
+        # it sometimes moved the scene: the horizon came out up to 90 px off at the joins.
+        shown = Image.new("RGB", (W, H), (128, 128, 128))
+        shown.paste(_flat(image), (ox, oy))
+        job = Job(base, imaging.fill_mask(base, box), box, prompt.strip(), loras=False, shown=shown)
         images = _candidates(job, settings, status, progress, cancel, comfy, count)
         return Results(images, [_preview(im, None) for im in images], f"Generative Expand – {choice}", False,
                        (image.width, image.height), doc.selection, job, (W, H), (ox, oy))

@@ -90,7 +90,8 @@ def run_job(job: str, canvas: CapturedDocument, settings, status, progress, canc
     elif job == "remove_things":
         result = pipeline.remove_things(what, settings, note, progress, cancel, pc=pc, label=label)
     elif job == "cutout":
-        result = pipeline.remove_background(what, settings, note, progress, cancel, pc=pc)
+        result = pipeline.remove_background(what, settings, note, progress, cancel, pc=pc,
+                                            soft_edges=choice == "soft")
         image = canvas.result_image
         result = pipeline.Results([image], [image.copy()], "Remove background", False, canvas.image.size,
                                   canvas.selection)

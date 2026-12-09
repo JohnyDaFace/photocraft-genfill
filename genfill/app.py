@@ -686,6 +686,9 @@ class App:
                      ("sep",), ("header", "Background"),
                      ("item", f"Remove background, keep “{short}”" if typed else "Remove background",
                       lambda: self.start("cutout", what=typed))]  # nothing typed: the main subject
+            if not typed:  # hair and fur: BiRefNet's soft-edge model (hard objects stay with the one above)
+                items.append(("item", "Remove background, soft edges (hair, fur)",
+                              lambda: self.start("cutout", choice="soft")))
         items += [("sep",), ("header", "Reflections"),
                   ("item", "On windows", preset("Remove reflections: windows")),
                   ("item", "On glasses", preset("Remove reflections: glasses"))]
@@ -1065,7 +1068,7 @@ class App:
             self.say(f"Looking for {label or what}…", None)
         elif job == "cutout":
             def fn(_prompt, settings, status, progress, cancel):
-                return remove_background(what, settings, status, progress, cancel)
+                return remove_background(what, settings, status, progress, cancel, soft_edges=choice == "soft")
             self.say(f"Looking for {what}…", None)
         elif job == "depth_select":
             def fn(_prompt, settings, status, progress, cancel):

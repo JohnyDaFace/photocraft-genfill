@@ -455,16 +455,21 @@ choose from. How far the light and colour may change is `enhance_strength` in th
 **Select** (needs the SAM 3 model above): with nothing selected, type what you're after in the prompt box
 ("dog", "boat", "red car"), then open **Select** or **Remove**:
 
-- **Select › “dog”** selects every dog it finds; **Sky** and **People** work without typing.
+- **Select › “dog”** selects every dog it finds; **Sky** and **People** work without typing. With
+  `birefnet.safetensors` installed (see Remove background below), each thing SAM 3 finds is also traced by
+  BiRefNet for its exact shape, holes included: *bicycle* selects the bike without the wall seen through its
+  wheels. This applies to typed Select, Remove and Remove background, and takes about a second per thing.
 - **Remove › “dog”**, **People** or **Cars** finds them, selects them and fills them away like Remove (you choose
   from the results as usual). Only the found shapes are redrawn, not a box around them.
 - **Remove › Remove background** puts a layer mask on the active layer that hides everything but the main subject,
-  found by BiRefNet. Put one of these in `ComfyUI/models/background_removal/` (GenFill uses the first it finds):
+  found by BiRefNet. **Remove background, soft edges (hair, fur)** uses BiRefNet's soft-edge model instead: it
+  keeps flyaway strands and fur, but thin hard parts (bicycle spokes, wire) come out faint, so use the plain one
+  for objects. Put these in `ComfyUI/models/background_removal/`:
 
-  | File | Download |
-  |---|---|
-  | `birefnet_hr_matting.safetensors` (best for hair and fur) | [ZhengPeng7/BiRefNet_HR-matting](https://huggingface.co/ZhengPeng7/BiRefNet_HR-matting/resolve/main/model.safetensors) (424 MB; save it under this name) |
-  | `birefnet.safetensors` | [Comfy-Org/BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet/resolve/main/background_removal/birefnet.safetensors) (424 MB) |
+  | File | For | Download |
+  |---|---|---|
+  | `birefnet.safetensors` | Remove background | [Comfy-Org/BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet/resolve/main/background_removal/birefnet.safetensors) (424 MB) |
+  | `birefnet_hr_matting.safetensors` | soft edges (optional) | [ZhengPeng7/BiRefNet_HR-matting](https://huggingface.co/ZhengPeng7/BiRefNet_HR-matting/resolve/main/model.safetensors) (424 MB; save it under this name) |
 
   Type something first (*dog*) and it becomes **Remove background, keep “dog”**, found by SAM 3. Where the edge is
   see-through (hair, fur), the layer is masked to the solid part and a **GenFill clean edges** layer above it holds
@@ -528,6 +533,7 @@ port, and:
 - **Model LoRAs**: choose a LoRA available in ComfyUI from the dropdown and set its strength (0–2) beside it.
   **Add LoRA** adds another row; **None** turns model LoRAs off. Each built-in image model remembers its choices.
   This does not change the separate Replace face LoRA or LoRAs inside your own workflow.
+  Expand leaves them out: a LoRA trained on something else painted its own picture into the new sides.
 - **Check compatibility**: after a PhotoCraft update, runs every PhotoCraft step this window uses and shows
   OK/FAIL for each. It may open and close a test tab; your open documents are not touched. The window also checks
   at startup and refuses to run a step PhotoCraft no longer supports rather than do something unexpected.

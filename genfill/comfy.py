@@ -323,9 +323,17 @@ def build_segment_workflow(image_name: str, what: str, model: str = SEGMENT_MODE
 CUTOUT_MODEL = "birefnet.safetensors"
 CUTOUT_MODEL_URL = "https://huggingface.co/Comfy-Org/BiRefNet/resolve/main/background_removal/birefnet.safetensors"
 # BiRefNet trained for soft see-through edges (hair, fur); same layout, so ComfyUI's own node loads it.
+# Only on request: thin hard parts (bicycle spokes) come out faint with it, and the background shows through.
 CUTOUT_SOFT_MODEL = "birefnet_hr_matting.safetensors"
 CUTOUT_SOFT_MODEL_URL = "https://huggingface.co/ZhengPeng7/BiRefNet_HR-matting/resolve/main/model.safetensors"
-CUTOUT_MODELS = (CUTOUT_SOFT_MODEL, CUTOUT_MODEL)  # the first one ComfyUI has is used
+
+
+def pick_cutout_model(have, soft_edges: bool = False) -> str | None:
+    """The background removal model to use from the files ComfyUI has: soft edges needs the soft-edge one;
+    otherwise the standard one, or the soft-edge one when it is all there is."""
+    if soft_edges:
+        return CUTOUT_SOFT_MODEL if CUTOUT_SOFT_MODEL in have else None
+    return next((m for m in (CUTOUT_MODEL, CUTOUT_SOFT_MODEL) if m in have), None)
 
 
 def build_cutout_workflow(image_name: str, model: str = CUTOUT_MODEL) -> dict:
@@ -433,20 +441,22 @@ class ComfyClient:
             return spec[0]
         return (spec[1] or {}).get("options", []) if len(spec) > 1 else []
 
-    def cutout_model(self) -> str | None:
-        """The background removal model to use: the soft-edge one when ComfyUI has it, else the standard one."""
-        have = self._choices("LoadBackgroundRemovalModel", "bg_removal_name")
-        return next((m for m in CUTOUT_MODELS if m in have), None)
+    def cutout_model(self, soft_edges: bool = False) -> str | None:
+        """The background removal model to use (see pick_cutout_model)."""
+        return pick_cutout_model(self._choices("LoadBackgroundRemovalModel", "bg_removal_name"), soft_edges)
 
-    def check_cutout(self) -> list[str]:
+    def check_cutout(self, soft_edges: bool = False) -> list[str]:
         """Plain-language problems that would stop Remove background with nothing typed (empty = ready)."""
         if not self._json("/object_info/RemoveBackground").get("RemoveBackground"):
             return ["Your ComfyUI is too old for automatic background removal. Update ComfyUI and restart it, "
                     "or type what to keep (for example 'the woman') and pick Remove background again."]
-        if self.cutout_model() is None:
-            return [f"ComfyUI doesn't have a background removal model. Put '{CUTOUT_SOFT_MODEL}' (download: "
-                    f"{CUTOUT_SOFT_MODEL_URL}, best for hair and fur) or '{CUTOUT_MODEL}' (download: "
-                    f"{CUTOUT_MODEL_URL}) in ComfyUI/models/background_removal/, or type what to keep."]
+        if self.cutout_model(soft_edges) is None:
+            if soft_edges:
+                return [f"ComfyUI doesn't have the soft-edge model '{CUTOUT_SOFT_MODEL}'. Download it "
+                        f"({CUTOUT_SOFT_MODEL_URL}), save it under that name in "
+                        "ComfyUI/models/background_removal/, or use Remove background."]
+            return [f"ComfyUI doesn't have the background removal model '{CUTOUT_MODEL}'. Put it in "
+                    f"ComfyUI/models/background_removal/ (download: {CUTOUT_MODEL_URL}), or type what to keep."]
         return []
 
     def has_depth(self) -> bool:

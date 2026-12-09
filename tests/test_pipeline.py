@@ -52,6 +52,7 @@ class FakeComfy:
     def has_seedvr(self, model=None, vae=None): return self.seedvr
     loras_installed: tuple = ()
     def has_lora(self, name): return name in self.loras_installed
+    def check_cutout(self, soft_edges=False): return ["no background removal model"]
     def upload(self, img, name): self.uploads.append(img.size); return name
     def run(self, wf, on_progress, cancel):
         self.runs += 1
@@ -373,6 +374,31 @@ def test_expand_follows_photocraft_if_it_centres_differently(tmp_path):
     out = np.asarray(Image.open(tmp_path / pc.placed[0][0]))
     assert out[..., 3].min() == 255
     assert tuple(out[400, 683][:3]) == (0, 0, 255)       # the layer lines up with the photo in the document
+
+
+def test_expand_leaves_your_loras_out_also_for_more_like_this(tmp_path):
+    # A LoRA trained on something else filled the new sides with its own picture (a crowd by a lighthouse)
+    from genfill.pipeline import expand, similar
+    s = _settings(tmp_path)
+    s.loras = [{"name": "my_style.safetensors", "strength": 0.7}]
+    comfy = FakeComfy()
+    r = expand("16:9", "", s, lambda m: None, lambda f: None, threading.Event(), pc=ExpandPC(_photo(), None),
+               comfy=comfy, count=1)
+    similar(r, 0, s, lambda m: None, lambda f: None, threading.Event(), comfy=comfy, count=1)
+    assert len(comfy.wfs) == 2
+    assert not [n for wf in comfy.wfs for n in wf.values() if n.get("class_type") == "LoraLoaderModelOnly"]
+
+
+def test_expand_shows_the_model_the_photo_without_the_blurry_prefill(tmp_path):
+    from genfill.pipeline import expand, similar
+    comfy = FakeComfy()
+    r = expand("16:9", "", _settings(tmp_path), lambda m: None, lambda f: None, threading.Event(),
+               pc=ExpandPC(_photo(), None), comfy=comfy, count=1)
+    wf = comfy.wfs[0]
+    assert wf["ref_image"]["inputs"]["image"] == "genfill_shown.png"   # the reference is the photo alone
+    assert wf["image"]["inputs"]["image"] == "genfill_src.png"         # the canvas is still filled from
+    similar(r, 0, _settings(tmp_path), lambda m: None, lambda f: None, threading.Event(), comfy=comfy, count=1)
+    assert "ref_image" not in comfy.wfs[1]                             # More like this stays near the choice
 
 
 def test_expand_refuses_same_shape(tmp_path):
@@ -992,13 +1018,14 @@ class CutoutComfy(SegComfy):
     cutout_missing = False
     installed = ("birefnet_hr_matting.safetensors", "birefnet.safetensors")
 
-    def check_cutout(self, model=None):
-        return ["ComfyUI doesn't have the background removal model 'birefnet.safetensors'."] \
-            if self.cutout_missing else []
+    def check_cutout(self, soft_edges=False):
+        if self.cutout_missing:
+            return ["ComfyUI doesn't have the background removal model 'birefnet.safetensors'."]
+        return [] if self.cutout_model(soft_edges) else ["ComfyUI doesn't have the soft-edge model"]
 
-    def cutout_model(self):
-        from genfill.comfy import CUTOUT_MODELS
-        return next((m for m in CUTOUT_MODELS if m in self.installed), None)
+    def cutout_model(self, soft_edges=False):
+        from genfill.comfy import pick_cutout_model
+        return pick_cutout_model(self.installed, soft_edges)
 
     def run(self, wf, on_progress, cancel):
         if "cut" not in wf:
@@ -1025,17 +1052,34 @@ class EdgePC(SegPC):
         self.layers_placed.append((Image.open(self.exchange / rel).copy(), name, masked))
 
 
-def test_cutout_prefers_the_soft_edge_model_and_falls_back(tmp_path):
+def test_cutout_uses_the_standard_model_and_soft_edges_on_request(tmp_path):
     from genfill.pipeline import remove_background
-    comfy = CutoutComfy()
-    remove_background("", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
-                      pc=SegPC(_doc(), exchange=tmp_path), comfy=comfy)
-    assert comfy.cutout_used == "birefnet_hr_matting.safetensors"
-    comfy = CutoutComfy()
-    comfy.installed = ("birefnet.safetensors",)  # an older setup: today's model still works
-    remove_background("", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
-                      pc=SegPC(_doc(), exchange=tmp_path), comfy=comfy)
-    assert comfy.cutout_used == "birefnet.safetensors"
+
+    def cut(comfy, **kw):
+        remove_background("", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+                          pc=SegPC(_doc(), exchange=tmp_path), comfy=comfy, **kw)
+        return comfy.cutout_used
+
+    # hard objects (bicycle spokes, frames) come out best with the standard model
+    assert cut(CutoutComfy()) == "birefnet.safetensors"
+    assert cut(CutoutComfy(), soft_edges=True) == "birefnet_hr_matting.safetensors"   # hair, fur
+    only_soft = CutoutComfy()
+    only_soft.installed = ("birefnet_hr_matting.safetensors",)
+    assert cut(only_soft) == "birefnet_hr_matting.safetensors"   # better than nothing
+    only_standard = CutoutComfy()
+    only_standard.installed = ("birefnet.safetensors",)
+    with pytest.raises(UserFacingError, match="soft-edge"):
+        cut(only_standard, soft_edges=True)                      # asked for: say what to download
+
+
+def test_comfy_picks_the_cutout_model():
+    from genfill.comfy import pick_cutout_model
+    both = ["birefnet.safetensors", "birefnet_hr_matting.safetensors"]
+    assert pick_cutout_model(both, False) == "birefnet.safetensors"
+    assert pick_cutout_model(both, True) == "birefnet_hr_matting.safetensors"
+    assert pick_cutout_model(["birefnet_hr_matting.safetensors"], False) == "birefnet_hr_matting.safetensors"
+    assert pick_cutout_model(["birefnet.safetensors"], True) is None
+    assert pick_cutout_model([], False) is None
 
 
 def test_cutout_cleans_the_colour_at_soft_edges(tmp_path):
@@ -1045,8 +1089,8 @@ def test_cutout_cleans_the_colour_at_soft_edges(tmp_path):
     blurred = doc.filter(ImageFilter.GaussianBlur(6))          # the edge mixes red with the green behind it
     pc = EdgePC(blurred, exchange=tmp_path)
     msg = remove_background("", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
-                            pc=pc, comfy=CutoutComfy())
-    assert msg == "Background removed, kept the main subject" and pc.masked_layer
+                            pc=pc, comfy=CutoutComfy(), soft_edges=True)
+    assert msg == "Background removed, kept the main subject (soft edges)" and pc.masked_layer
     core = np.asarray(pc.masks[-1])
     assert set(np.unique(core)) <= {0, 255}                    # the original layer is masked to the solid part
     (edges, name, masked), = pc.layers_placed
@@ -1204,3 +1248,57 @@ def test_a_sketch_is_redrawn_without_the_users_loras(tmp_path):
     s = _r(_settings(tmp_path), loras=[{"name": "mine.safetensors", "strength": 1.0}])
     sketch_to_image("a red car", s, lambda m: None, lambda f: None, threading.Event(), pc=pc, comfy=comfy, count=1)
     assert "mine.safetensors" not in str(comfy.wfs[-1])
+
+
+class ShapeComfy(SegComfy):
+    """SAM 3 finds a solid box (a bicycle, roughly); BiRefNet, shown a crop round it, traces the real shape:
+    the same box with a hole in the middle (the see-through wheel). `wrong`: BiRefNet picks something else."""
+    def __init__(self, wrong=False):
+        super().__init__(found=(100, 400, 500, 800))
+        self.wrong, self.crops = wrong, 0
+
+    def check_cutout(self, soft_edges=False): return []
+    def cutout_model(self, soft_edges=False): return "birefnet.safetensors"
+
+    def run(self, wf, on_progress, cancel):
+        if "cut" not in wf:
+            return super().run(wf, on_progress, cancel)
+        self.crops += 1
+        w, h = self.uploads[-1]
+        m = Image.new("L", (w, h), 0)
+        if self.wrong:                        # a corner of the crop, outside the thing SAM 3 found
+            m.paste(255, (0, 0, w // 6, h // 6))
+        else:                                 # the box SAM 3 found (crop margin 15% each side), minus a hole
+            mx, my = round(w * 0.15 / 1.3), round(h * 0.15 / 1.3)
+            m.paste(255, (mx, my, w - mx, h - my))
+            m.paste(0, (w * 2 // 5, h * 2 // 5, w * 3 // 5, h * 3 // 5))
+        return m.convert("RGB")
+
+
+def test_typed_select_follows_the_exact_shape_holes_included(tmp_path):
+    from genfill.pipeline import select_things
+    pc, comfy = EdgePC(_doc(), exchange=tmp_path), ShapeComfy()
+    assert select_things("bicycle", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+                         pc=pc, comfy=comfy) == "Selected bicycle"
+    sel = np.asarray(pc.masks[-1])
+    assert comfy.crops == 1
+    assert sel[600, 300] == 0            # the middle of the wheel: the background behind it is not selected
+    assert sel[420, 120] == 255          # the bike itself is
+    assert sel[300, 50] == 0             # far away
+
+
+def test_typed_select_keeps_sam_when_birefnet_traced_something_else(tmp_path):
+    from genfill.pipeline import select_things
+    pc = EdgePC(_doc(), exchange=tmp_path)
+    select_things("bicycle", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+                  pc=pc, comfy=ShapeComfy(wrong=True))
+    sel = np.asarray(pc.masks[-1])
+    assert sel[600, 300] == 255 and sel[420, 120] == 255   # SAM 3's shape, as before
+
+
+def test_typed_remove_background_follows_the_exact_shape(tmp_path):
+    from genfill.pipeline import remove_background
+    pc, comfy = EdgePC(_doc(), exchange=tmp_path), ShapeComfy()
+    remove_background("bicycle", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+                      pc=pc, comfy=comfy)
+    assert comfy.crops == 1 and np.asarray(pc.masks[-1])[600, 300] == 0
