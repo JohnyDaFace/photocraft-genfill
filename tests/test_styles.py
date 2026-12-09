@@ -229,6 +229,13 @@ def test_every_angle_has_a_thumbnail_and_a_short_sentence():
         assert 8 <= len(text.split()) <= 25, name
 
 
+def test_the_turn_round_angles_sit_together_in_order():
+    names = [n for n, _ in styles.ANGLES]
+    turn = ["Eye level", "Three-quarter", "Side profile", "Three-quarter back", "From behind"]
+    i = names.index(turn[0])
+    assert names[i:i + len(turn)] == turn
+
+
 def test_clicking_the_style_that_is_on_turns_it_off():
     from genfill.style_panel import toggled
     assert toggled("Cinematic", "") == "Cinematic"

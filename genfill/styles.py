@@ -335,7 +335,8 @@ PORTRAIT = {"Editorial", "Corporate headshot", "Actor headshot", "Rembrandt ligh
             "Split light", "Rim light", "Window light", "Colour gels", "B&W portrait", "Colour backdrop"}
 ERAS = {"Victorian", "1920s", "1950s", "1970s", "Retro-futurism", "Future"}
 
-# camera angles: on their own in the panel, and they add to the style that's on (angle first, then the look)
+# camera angles: on their own in the panel, and they add to the style that's on (angle first, then the look).
+# Eye level to From behind walk round the subject in steps, so they stay together and in this order.
 ANGLES = [
     ("Low angle", "Shot from a low angle looking up at the subject, making it look tall, heroic and powerful."),
     ("High angle", "Shot from a high angle, the camera above head height looking down at the subject."),
@@ -343,16 +344,19 @@ ANGLES = [
     ("Worm's-eye", "Extreme worm's-eye view from ground level looking steeply up, with dramatic perspective."),
     ("Dutch tilt", "Dramatic Dutch angle, the camera tilted so the horizon runs diagonally across the frame."),
     ("Close-up", "Tight close-up shot with the camera very near, the subject filling the frame."),
+    ("Eye level", "Shot straight on at eye level, the camera at the subject's height, natural and direct."),
+    ("Three-quarter", "Shot from a three-quarter angle, the subject turned partly away from the camera, showing "
+                      "both its front and one side."),
     ("Side profile", "Shot from the side, showing the subject in a clean side profile."),
+    # "Shot from behind and to one side…" gave a person straight from behind; "halfway between" turns them
+    ("Three-quarter back", "Rear three-quarter view: the camera halfway between the side and the back, showing "
+                           "the back, one shoulder and the side of the face."),
     ("From behind", "Shot from behind the subject, looking past them at what they face."),
     ("Wide shot", "Wide establishing shot from far away, the subject small within a large scene that shows the "
                   "whole place."),
     ("Fisheye", "Ultra-wide fisheye lens shot from up close, strongly curved edges, energetic action-sports feel."),
     ("Drone aerial", "Aerial drone photograph from high above at an angle, showing the subject and its "
                      "surroundings from the sky."),
-    ("Eye level", "Shot straight on at eye level, the camera at the subject's height, natural and direct."),
-    ("Three-quarter", "Shot from a three-quarter angle, the subject turned partly away from the camera, showing "
-                      "both its front and one side."),
     ("Over the shoulder", "Over-the-shoulder shot from just behind one person, their shoulder and the back of "
                           "their head blurred in the foreground, looking at what they see."),
     ("Point of view", "First-person point-of-view shot, as seen through the eyes of someone in the scene, their "
