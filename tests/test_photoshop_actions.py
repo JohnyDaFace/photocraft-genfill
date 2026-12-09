@@ -27,6 +27,22 @@ def test_select_mask_keeps_mask_for_photoshop(tmp_path: Path):
     assert canvas.mask.getpixel((3, 2)) == 255
 
 
+def test_clean_edges_layer_lands_on_the_cutout_for_photoshop(tmp_path: Path):
+    image = Image.new("RGBA", (8, 6), (0, 200, 0, 255))
+    canvas = CapturedDocument(image, None, tmp_path)
+    canvas.mask = Image.new("L", (8, 6), 0)
+    canvas.mask.putpixel((2, 2), 255)
+    canvas.mask_active_layer()
+    edges = Image.new("RGBA", (8, 6), (0, 0, 0, 0))
+    edges.putpixel((3, 2), (200, 0, 0, 128))  # an edge pixel: the subject's colour, half see-through
+    edges.save(tmp_path / "edges.png")
+    canvas.place_layer("edges.png", "GenFill clean edges", masked=False)
+    assert canvas.result_image.getpixel((2, 2)) == (0, 200, 0, 255)  # the core stays the photo
+    r, g, b, a = canvas.result_image.getpixel((3, 2))
+    assert r > 150 and g < 20 and 120 <= a <= 136                   # the edge: clean colour, soft
+    assert canvas.result_image.getpixel((0, 0))[3] == 0              # the background stays hidden
+
+
 def test_decode_selection_places_pixels_at_their_origin():
     import base64
     captured = {"selection_bounds": [2, 1, 4, 3], "selection_mask": base64.b64encode(bytes([0, 255, 255, 0])).decode(),

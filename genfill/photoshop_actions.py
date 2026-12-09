@@ -64,6 +64,12 @@ class CapturedDocument:
         self.result_image = self.image.copy()
         self.result_image.putalpha(self.mask)
 
+    def place_layer(self, relative_path: str, name: str, masked: bool = True):
+        """A layer above the cutout (Remove background's clean edges): merged into the result."""
+        with Image.open(self.exchange_dir / relative_path) as source:
+            layer = source.convert("RGBA")
+        self.result_image = Image.alpha_composite(self.result_image, layer)
+
     def open_document(self, relative_path: str):
         with Image.open(self.exchange_dir / relative_path) as source:
             self.result_image = source.convert("RGBA")

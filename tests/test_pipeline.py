@@ -2,7 +2,7 @@ import threading
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from genfill.photocraft_client import DocInfo
 from genfill.pipeline import UserFacingError, generate, place, run_fill, run_upscale
@@ -988,21 +988,83 @@ def test_remove_background_masks_the_active_layer(tmp_path):
 
 
 class CutoutComfy(SegComfy):
-    """BiRefNet: the main subject is the middle of the picture."""
+    """BiRefNet: the main subject is the middle of the picture, with a soft edge."""
     cutout_missing = False
+    installed = ("birefnet_hr_matting.safetensors", "birefnet.safetensors")
 
     def check_cutout(self, model=None):
         return ["ComfyUI doesn't have the background removal model 'birefnet.safetensors'."] \
             if self.cutout_missing else []
 
+    def cutout_model(self):
+        from genfill.comfy import CUTOUT_MODELS
+        return next((m for m in CUTOUT_MODELS if m in self.installed), None)
+
     def run(self, wf, on_progress, cancel):
         if "cut" not in wf:
             return super().run(wf, on_progress, cancel)
         self.runs += 1
+        self.cutout_used = wf["bg_model"]["inputs"]["bg_removal_name"]
         w, h = self.uploads[-1]
-        m = Image.new("RGB", (w, h), (0, 0, 0))
-        m.paste((255, 255, 255), (w // 4, h // 4, 3 * w // 4, 3 * h // 4))
-        return m
+        m = Image.new("L", (w, h), 0)
+        m.paste(255, (w // 4, h // 4, 3 * w // 4, 3 * h // 4))
+        return m.filter(ImageFilter.GaussianBlur(6)).convert("RGB")
+
+
+class EdgePC(SegPC):
+    """Keeps every mask it was asked to select and every layer it placed (with its pixels)."""
+    def __init__(self, doc, exchange):
+        super().__init__(doc, exchange=exchange)
+        self.masks, self.layers_placed = [], []
+
+    def select_mask(self, rel):
+        self.masks.append(Image.open(self.exchange / rel).getchannel("A").copy())
+        super().select_mask(rel)
+
+    def place_layer(self, rel, name, masked=True):
+        self.layers_placed.append((Image.open(self.exchange / rel).copy(), name, masked))
+
+
+def test_cutout_prefers_the_soft_edge_model_and_falls_back(tmp_path):
+    from genfill.pipeline import remove_background
+    comfy = CutoutComfy()
+    remove_background("", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+                      pc=SegPC(_doc(), exchange=tmp_path), comfy=comfy)
+    assert comfy.cutout_used == "birefnet_hr_matting.safetensors"
+    comfy = CutoutComfy()
+    comfy.installed = ("birefnet.safetensors",)  # an older setup: today's model still works
+    remove_background("", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+                      pc=SegPC(_doc(), exchange=tmp_path), comfy=comfy)
+    assert comfy.cutout_used == "birefnet.safetensors"
+
+
+def test_cutout_cleans_the_colour_at_soft_edges(tmp_path):
+    from genfill.pipeline import remove_background
+    doc = Image.new("RGBA", (1080, 1920), (0, 200, 0, 255))  # green background, red subject in the middle
+    doc.paste((200, 0, 0, 255), (270, 480, 810, 1440))
+    blurred = doc.filter(ImageFilter.GaussianBlur(6))          # the edge mixes red with the green behind it
+    pc = EdgePC(blurred, exchange=tmp_path)
+    msg = remove_background("", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+                            pc=pc, comfy=CutoutComfy())
+    assert msg == "Background removed, kept the main subject" and pc.masked_layer
+    core = np.asarray(pc.masks[-1])
+    assert set(np.unique(core)) <= {0, 255}                    # the original layer is masked to the solid part
+    (edges, name, masked), = pc.layers_placed
+    assert name == "GenFill clean edges" and masked is False
+    e = np.asarray(edges)
+    band = (e[..., 3] > 30) & (e[..., 3] < 220)
+    assert band.sum() > 1000                                   # the soft edge all round
+    assert e[band][:, 1].mean() < 40                           # its colour is the subject's red, not green
+    assert e[band][:, 0].mean() > 150
+    assert (e[..., 3][core == 255] == 0).all()                 # the solid part shows the original layer
+
+
+def test_cutout_with_a_hard_mask_only_masks_the_layer(tmp_path):
+    from genfill import imaging
+    m = Image.new("L", (200, 100), 0)
+    m.paste(255, (50, 20, 150, 80))
+    core, edges = imaging.clean_edges(Image.new("RGB", (200, 100), (10, 20, 30)), m)
+    assert edges is None and np.array_equal(np.asarray(core), np.asarray(m))
 
 
 def test_remove_background_with_nothing_typed_keeps_the_main_subject(tmp_path):

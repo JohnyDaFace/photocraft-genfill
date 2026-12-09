@@ -337,3 +337,71 @@ def merge(original: Image.Image, generated: Image.Image, mask: Image.Image) -> I
     rgb = orig[..., :3] * keep + gen * (1.0 - keep)
     out = np.concatenate([rgb, np.full(rgb.shape[:2] + (1,), 255.0, np.float32)], axis=-1)
     return Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8), "RGBA")
+
+
+# -- cutout edges: the subject's own colour where the mask is see-through -------------------------------
+# A cutout's soft edge (hair, fur) is a mix of the subject and the old background. Masking alone keeps
+# that mix, so green from a park or white from a bright sky shows round the hair on any new background.
+# "Approximate fast foreground colour estimation" (Forte & Pitié, 2020) works out the subject's colour
+# there from blurred averages: a wide pass (done small, it is smooth anyway) and a fine one at full size.
+EDGE_WIDE, EDGE_FINE, EDGE_WIDE_SIDE = 90, 6, 1024
+
+
+def _box(a: np.ndarray, r: int) -> np.ndarray:
+    """Mean over a (2r+1) square, edges repeated (one axis at a time keeps float32 sums exact enough)."""
+    k = 2 * r + 1
+    for axis in (0, 1):
+        pad = [(0, 0)] * a.ndim
+        pad[axis] = (r + 1, r)
+        c = np.cumsum(np.pad(a, pad, mode="edge"), axis=axis, dtype=np.float32)
+        hi = [slice(None)] * a.ndim
+        lo = [slice(None)] * a.ndim
+        hi[axis], lo[axis] = slice(k, None), slice(None, -k)
+        a = (c[tuple(hi)] - c[tuple(lo)]) / k
+    return a
+
+
+def _fuse(img: np.ndarray, fg: np.ndarray, bg: np.ndarray, a: np.ndarray, r: int):
+    a3 = a[..., None]
+    ba = _box(a, r)[..., None]
+    bf = _box(fg * a3, r) / (ba + 1e-5)
+    bb = _box(bg * (1 - a3), r) / ((1 - ba) + 1e-5)
+    return np.clip(bf + a3 * (img - a3 * bf - (1 - a3) * bb), 0, 1), bb
+
+
+def clean_edges(rgb: Image.Image, mask: Image.Image) -> tuple[Image.Image, Image.Image | None]:
+    """(core, edges) for a cutout. `core`: the solid part of the mask, for the original layer's mask.
+    `edges`: a layer with only the see-through edge, in the subject's own colour (None, and `core` is the
+    mask unchanged, when the mask has no soft edge)."""
+    m = np.asarray(mask.convert("L"))
+    band = (m > 0) & (m < OPAQUE)
+    if not band.any():
+        return mask.convert("L"), None
+    w, h = rgb.size
+    # The wide pass, small.
+    s = min(1.0, EDGE_WIDE_SIDE / max(w, h))
+    sw, sh = max(1, round(w * s)), max(1, round(h * s))
+    small = np.asarray(rgb.convert("RGB").resize((sw, sh), Image.BILINEAR), np.float32) / 255
+    a_small = np.asarray(mask.convert("L").resize((sw, sh), Image.BILINEAR), np.float32) / 255
+    fg, bg = _fuse(small, small, small, a_small, max(1, round(EDGE_WIDE * s)))
+    # The fine pass, full size, only round the edge.
+    ys, xs = np.nonzero(band)
+    pad = EDGE_FINE + 2
+    x0, y0 = max(0, xs.min() - pad), max(0, ys.min() - pad)
+    x1, y1 = min(w, xs.max() + 1 + pad), min(h, ys.max() + 1 + pad)
+    box = (x0 * sw / w, y0 * sh / h, x1 * sw / w, y1 * sh / h)
+
+    def up(arr: np.ndarray) -> np.ndarray:
+        im = Image.fromarray((np.clip(arr, 0, 1) * 255 + 0.5).astype(np.uint8))
+        return np.asarray(im.resize((x1 - x0, y1 - y0), Image.BILINEAR, box=box), np.float32) / 255
+
+    img = np.asarray(rgb.convert("RGB").crop((x0, y0, x1, y1)), np.float32) / 255
+    a = m[y0:y1, x0:x1].astype(np.float32) / 255
+    fg, _ = _fuse(img, up(fg), up(bg), a, EDGE_FINE)
+    edges = np.zeros((h, w, 4), np.uint8)
+    inner = band[y0:y1, x0:x1]
+    crop = edges[y0:y1, x0:x1]
+    crop[..., :3][inner] = (fg[inner] * 255 + 0.5).astype(np.uint8)
+    crop[..., 3][inner] = m[y0:y1, x0:x1][inner]
+    core = Image.fromarray(np.where(m >= OPAQUE, 255, 0).astype(np.uint8))
+    return core, Image.fromarray(edges, "RGBA")

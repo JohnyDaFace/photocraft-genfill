@@ -689,25 +689,34 @@ def remove_things(what: str, settings: Settings, status: Status, progress: Progr
 def remove_background(what: str, settings: Settings, status: Status, progress: Progress, cancel, pc=None,
                       comfy=None) -> str:
     """Keep only `what` (nothing typed: the main subject, found by BiRefNet): a layer mask on the active
-    layer hides the rest (nothing is deleted)."""
+    layer hides the rest (nothing is deleted). Where the edge is see-through (hair, fur), the layer is masked
+    to the solid part and a "GenFill clean edges" layer above it carries the edge in the subject's own colour,
+    without the old background mixed in."""
     pc, comfy = _clients(settings, pc, comfy)
     if what.strip():
-        _, _, mask = find(what, settings, status, progress, cancel, pc, comfy)
+        _, image, mask = find(what, settings, status, progress, cancel, pc, comfy)
     else:
-        mask = _main_subject(settings, status, progress, cancel, pc, comfy)
+        image, mask = _main_subject(settings, status, progress, cancel, pc, comfy)
+    status("Cleaning the colour at the edges…")
+    core, edges = imaging.clean_edges(_flat(image), mask)
     status("Masking the layer in PhotoCraft…")
-    _select(pc, settings, mask)
+    _select(pc, settings, core)
     try:
         with pc:
             pc.compatibility()
             pc.mask_active_layer()
+            if edges is not None:
+                path, rel = _exchange(settings, "edges")
+                edges.save(path)
+                pc.place_layer(rel, "GenFill clean edges", masked=False)
     except PhotoCraftError as e:
         raise UserFacingError(str(e)) from e
     return f"Background removed, kept {what.strip() or 'the main subject'}"
 
 
-def _main_subject(settings: Settings, status: Status, progress: Progress, cancel, pc, comfy) -> Image.Image:
-    """BiRefNet's mask (picture-sized L) of the picture's main subject."""
+def _main_subject(settings: Settings, status: Status, progress: Progress, cancel, pc,
+                  comfy) -> tuple[Image.Image, Image.Image]:
+    """(image, mask): the picture and BiRefNet's mask (picture-sized L) of its main subject."""
     try:
         status("Reading the image from PhotoCraft…")
         _, image = _read(pc)
@@ -719,13 +728,14 @@ def _main_subject(settings: Settings, status: Status, progress: Progress, cancel
         rgb = _flat(image)
         ww, wh = imaging.working_size(rgb.width, rgb.height, settings.megapixels)
         name = comfy.upload(rgb.resize((ww, wh), Image.LANCZOS), "genfill_cutout.png")
-        mask = comfy.run(build_cutout_workflow(name), progress, cancel).getchannel("R").resize(rgb.size, Image.BILINEAR)
+        wf = build_cutout_workflow(name, comfy.cutout_model())
+        mask = comfy.run(wf, progress, cancel).getchannel("R").resize(rgb.size, Image.BILINEAR)
     except (PhotoCraftError, ComfyError) as e:
         raise UserFacingError(str(e)) from e
     if not mask.point(lambda v: 255 if v > 127 else 0).getbbox():
         raise UserFacingError("Couldn't find a main subject. Type what to keep (for example 'the woman') and pick "
                               "Remove background again.")
-    return mask
+    return image, mask
 
 
 # -- depth tools: a depth map from Depth Anything V2, the effects worked out from the picture's own pixels ---

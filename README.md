@@ -458,11 +458,19 @@ choose from. How far the light and colour may change is `enhance_strength` in th
 - **Select › “dog”** selects every dog it finds; **Sky** and **People** work without typing.
 - **Remove › “dog”**, **People** or **Cars** finds them, selects them and fills them away like Remove (you choose
   from the results as usual). Only the found shapes are redrawn, not a box around them.
-- **Remove › Remove background** puts a layer mask on the active layer that hides everything but the main subject
-  (found by BiRefNet: `birefnet.safetensors` in `ComfyUI/models/background_removal/`, from
-  [Comfy-Org/BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet/resolve/main/background_removal/birefnet.safetensors),
-  424 MB). Type something first (*dog*) and it becomes **Remove background, keep “dog”**, found by SAM 3. Nothing is
-  deleted: paint on the mask to fix edges, or delete the mask to undo it. A Background layer becomes "Layer 0".
+- **Remove › Remove background** puts a layer mask on the active layer that hides everything but the main subject,
+  found by BiRefNet. Put one of these in `ComfyUI/models/background_removal/` (GenFill uses the first it finds):
+
+  | File | Download |
+  |---|---|
+  | `birefnet_hr_matting.safetensors` (best for hair and fur) | [ZhengPeng7/BiRefNet_HR-matting](https://huggingface.co/ZhengPeng7/BiRefNet_HR-matting/resolve/main/model.safetensors) (424 MB; save it under this name) |
+  | `birefnet.safetensors` | [Comfy-Org/BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet/resolve/main/background_removal/birefnet.safetensors) (424 MB) |
+
+  Type something first (*dog*) and it becomes **Remove background, keep “dog”**, found by SAM 3. Where the edge is
+  see-through (hair, fur), the layer is masked to the solid part and a **GenFill clean edges** layer above it holds
+  the edge in the subject's own colour, so no green from a park or white from a bright sky shows round the hair.
+  Nothing is deleted: paint on the mask to fix edges, delete the clean edges layer and the mask to undo it. A
+  Background layer becomes "Layer 0".
 
 **Depth** (Depth Anything V2 in ComfyUI works out how far away each part of the picture is; the effects are
 worked out from the picture's own pixels, so nothing is redrawn and faces, text and products stay exactly as they
