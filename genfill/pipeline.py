@@ -442,7 +442,8 @@ def find(what: str, settings: Settings, status: Status, progress: Progress, canc
         if exact and not comfy.check_cutout():
             masks = _segment_each(rgb, what, settings, cancel, comfy)
             status(f"Tracing the exact shape of {label}…")
-            mask = _exact_shapes(rgb, masks, settings, cancel, comfy) if masks else Image.new("L", rgb.size, 0)
+            mask = (_exact_shapes(rgb, masks, settings, cancel, comfy, part=bool(SOFT_PARTS.search(what)))
+                    if masks else Image.new("L", rgb.size, 0))
         else:
             mask = _segment(rgb, what, settings, progress, cancel, comfy)
     except (PhotoCraftError, ComfyError) as e:
@@ -462,23 +463,28 @@ SHAPE_MAX = 8           # the biggest this many things are traced (a crowd of 20
 SHAPE_MIN_AREA = 0.002  # smaller things (as a share of the picture) keep SAM 3's outline
 SHAPE_INSIDE = 0.6      # this much of BiRefNet's shape must lie inside SAM 3's, or it traced something else
 SHAPE_KEEP = 0.1        # and keep at least this much of SAM 3's thing
+# Hair and fur are part of a subject: BiRefNet traces the whole person, of which only the part inside SAM 3's
+# (more grown) outline is kept, with the soft-edge model when it is installed, so the strands stay see-through.
+SOFT_PARTS = re.compile(r"\b(hair|hairs|hairdo|fur|furs|beard|mane|curls)\b", re.IGNORECASE)
 
 
-def _exact_shapes(rgb: Image.Image, masks: list[Image.Image], settings: Settings, cancel, comfy) -> Image.Image:
-    """One mask (picture-sized L) of the things SAM 3 found, each in the shape BiRefNet traces for it."""
-    model = comfy.cutout_model()
+def _exact_shapes(rgb: Image.Image, masks: list[Image.Image], settings: Settings, cancel, comfy,
+                  part: bool = False) -> Image.Image:
+    """One mask (picture-sized L) of the things SAM 3 found, each in the shape BiRefNet traces for it.
+    `part`: they are part of a subject (hair, fur): see SOFT_PARTS."""
+    model = (part and comfy.cutout_model(soft_edges=True)) or comfy.cutout_model()
     areas = [int((np.asarray(m) > 127).sum()) for m in masks]
     traced = set(sorted(range(len(masks)), key=lambda i: -areas[i])[:SHAPE_MAX])
     out = np.zeros((rgb.height, rgb.width), np.uint8)
     for i, m in enumerate(masks):
         if i in traced and areas[i] >= SHAPE_MIN_AREA * rgb.width * rgb.height:
-            m = _exact_shape(rgb, m, model, settings, cancel, comfy)
+            m = _exact_shape(rgb, m, model, settings, cancel, comfy, part)
         out = np.maximum(out, np.asarray(m.convert("L")))
     return Image.fromarray(out)
 
 
 def _exact_shape(rgb: Image.Image, sam: Image.Image, model: str, settings: Settings, cancel,
-                 comfy) -> Image.Image:
+                 comfy, part: bool = False) -> Image.Image:
     x0, y0, x1, y1 = sam.point(lambda v: 255 if v > 127 else 0).getbbox()
     mx, my = round((x1 - x0) * SHAPE_MARGIN), round((y1 - y0) * SHAPE_MARGIN)
     box = (max(0, x0 - mx), max(0, y0 - my), min(rgb.width, x1 + mx), min(rgb.height, y1 + my))
@@ -491,11 +497,14 @@ def _exact_shape(rgb: Image.Image, sam: Image.Image, model: str, settings: Setti
     # SAM 3's outline, a little grown so thin edges BiRefNet traces aren't clipped (worked out small: fast)
     s = min(1.0, 512 / max(found.size))
     small = found.resize((max(1, round(found.width * s)), max(1, round(found.height * s))), Image.NEAREST)
-    inside = np.asarray(small.filter(ImageFilter.MaxFilter(5)).resize(found.size, Image.NEAREST)) > 0
+    grow = 9 if part else 5  # flyaway strands reach further past SAM 3's outline
+    inside = np.asarray(small.filter(ImageFilter.MaxFilter(grow)).resize(found.size, Image.NEAREST)) > 0
     shape = traced > 127
-    if not shape.any() or (shape & inside).sum() / shape.sum() < SHAPE_INSIDE:
+    if not shape.any() or (not part and (shape & inside).sum() / shape.sum() < SHAPE_INSIDE):
         return sam  # BiRefNet traced something else in the crop
     kept = np.where(inside, traced, 0).astype(np.uint8)
+    if part:  # past SAM 3's outline only strands (see-through), not the solid face or neck beside the hair
+        kept = np.where(np.asarray(found) > 0, traced, np.where(traced < imaging.OPAQUE, kept, 0)).astype(np.uint8)
     if (kept > 127).sum() < SHAPE_KEEP * (np.asarray(found) > 0).sum():
         return sam
     full = Image.new("L", rgb.size, 0)
@@ -908,6 +917,99 @@ def _face_to_replace(boxes: list, selection) -> tuple:
         raise UserFacingError("There's no face inside the selection. Select around the face to replace, or "
                               "deselect to replace the biggest face.")
     return best
+
+
+def _size(box) -> tuple[int, int]:
+    return box[2] - box[0], box[3] - box[1]
+
+
+def _face_parts(settings: Settings, status: Status, progress: Progress, cancel, pc, comfy, steps: int):
+    """(doc, image, flat RGB, [one mask per face], eyes + eyebrows + lips), found by SAM 3."""
+    try:
+        status("Reading the image from PhotoCraft…")
+        doc, image = _read(pc)
+        rgb = _flat(image)
+        status("Looking for faces with SAM 3… (the first time loads the model)")
+        faces = [m for m in _segment_each(rgb, "face", settings, cancel, comfy)
+                 if min(_size(m.getbbox())) >= FACE_MIN_SIDE // 4][:FACE_MAX]
+        if not faces:
+            raise UserFacingError("Couldn't find faces big enough to retouch in the picture.")
+        parts = []
+        for i, what in enumerate(("eye", "eyebrow", "lips")):
+            if cancel.is_set():
+                raise UserFacingError("Cancelled.")
+            status("Finding the lips…" if what == "lips" else f"Finding the {what}s…")
+            progress((i + 1) / steps)
+            parts.append(_segment(rgb, what, settings, lambda _f: None, cancel, comfy))
+    except ComfyError as e:
+        raise UserFacingError(str(e)) from e
+    features = ImageChops.lighter(ImageChops.lighter(parts[0], parts[1]), parts[2])
+    return doc, image, rgb, faces, features
+
+
+NEW_SKIN_PROMPT = ("Retouch only the skin: remove the acne, spots, blemishes and redness, leaving clear, even, healthy "
+                   "skin with natural pores and fine texture. Keep everything else exactly the same: the same person, "
+                   "face shape, expression, the same lighting, every shadow and highlight, eyes, eyebrows, lips, hair "
+                   "and background.")
+
+
+def new_skin(settings: Settings, status: Status, progress: Progress, cancel, pc=None, comfy=None,
+             count: int | None = None) -> Results:
+    """Retouch skin: clean new skin drawn by the model. SAM 3 finds each face and its eyes, eyebrows and lips;
+    the model is shown each face up close and told to clean only the skin; only the skin is taken from its
+    picture (the eyes, brows and lips stay the photo's own), with the photo's finest skin grain added back, so
+    it looks like skin and not airbrushed. Your LoRAs are left out: they would change the person's look.
+    The result is a layer holding just the skin."""
+    from . import retouch
+    pc, comfy = _clients(settings, pc, comfy)
+    count = max(1, min(MAX_VARIATIONS, count or settings.variations))
+    doc, image, rgb, faces, features = _face_parts(settings, status, progress, cancel, pc, comfy, 4)
+    models = replace(settings, loras=[]).workflow_models
+    jobs = []
+    for face in faces:
+        box = face.point(lambda v: 255 if v > 127 else 0).getbbox() or face.getbbox()
+        crop = imaging.around(box, rgb.size, FACE_CONTEXT / 2, FACE_MIN_SIDE * 2)
+        jobs.append((crop, face, retouch.skin_mask(face, features)))
+    images, total, done = [], count * len(jobs), 0
+    try:
+        comfy.check()
+        uploads = []
+        for i, (crop, _, _) in enumerate(jobs):
+            ww, wh = imaging.crop_working_size(crop[2] - crop[0], crop[3] - crop[1], settings.megapixels)
+            uploads.append((comfy.upload(rgb.crop(crop).resize((ww, wh), Image.LANCZOS), f"genfill_skin{i}.png"),
+                            ww, wh))
+        for k in range(count):
+            layer, alpha = rgb.copy(), Image.new("L", rgb.size, 0)
+            for (crop, face, skin), (name, ww, wh) in zip(jobs, uploads):
+                if cancel.is_set():
+                    raise UserFacingError("Cancelled.")
+                status(f"New skin for face {done % len(jobs) + 1} of {len(jobs)}"
+                       + (f" (result {k + 1} of {count})" if count > 1 else "") + "…")
+                progress(0.5 + 0.5 * done / total)
+                wf = build_edit_workflow(name, NEW_SKIN_PROMPT, random.randint(0, 2**32 - 1), settings.steps, ww, wh,
+                                         models, (), denoise=1.0, self_reference=True)
+                cw, ch = crop[2] - crop[0], crop[3] - crop[1]
+                out = comfy.run(wf, lambda _f: None, cancel).convert("RGB").resize((cw, ch), Image.LANCZOS)
+                m = skin.crop(crop)
+                out = imaging.match_colors(rgb.crop(crop), out, m)
+                out = retouch.add_grain(out, rgb.crop(crop), face.crop(crop), features.crop(crop))
+                layer.paste(out, crop[:2], m)
+                alpha.paste(ImageChops.lighter(alpha.crop(crop), m), crop[:2])
+                done += 1
+            result = layer.convert("RGBA")
+            result.putalpha(alpha)  # just the skin, soft edges
+            images.append(result)
+        progress(1.0)
+    except ComfyError as e:
+        raise UserFacingError(str(e)) from e
+    boxes = [c for c, _, _ in jobs]
+    show = (min(c[0] for c in boxes), min(c[1] for c in boxes), max(c[2] for c in boxes), max(c[3] for c in boxes))
+    previews = []
+    for im in images:
+        seen = image.copy()
+        seen.alpha_composite(im)
+        previews.append(_preview(seen, show))
+    return Results(images, previews, "Retouch skin", False, image.size, doc.selection)
 
 
 def fix_faces(settings: Settings, status: Status, progress: Progress, cancel, pc=None, comfy=None,

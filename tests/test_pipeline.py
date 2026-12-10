@@ -1302,3 +1302,101 @@ def test_typed_remove_background_follows_the_exact_shape(tmp_path):
     remove_background("bicycle", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
                       pc=pc, comfy=comfy)
     assert comfy.crops == 1 and np.asarray(pc.masks[-1])[600, 300] == 0
+
+
+class HairComfy(ShapeComfy):
+    """SAM 3 finds the hair (a box); BiRefNet, shown a crop round it, traces the whole person: all of the crop,
+    with a soft (grey) band where the strands are."""
+    def __init__(self, soft_installed=True):
+        super().__init__()
+        self.soft_installed, self.models = soft_installed, []
+
+    def cutout_model(self, soft_edges=False):
+        if soft_edges:
+            return "birefnet_hr_matting.safetensors" if self.soft_installed else None
+        return "birefnet.safetensors"
+
+    def run(self, wf, on_progress, cancel):
+        if "cut" not in wf:
+            return super().run(wf, on_progress, cancel)
+        self.models.append(wf["bg_model"]["inputs"]["bg_removal_name"])
+        w, h = self.uploads[-1]
+        m = Image.new("L", (w, h), 255)
+        m.paste(128, (0, 0, w, h // 5))        # see-through strands along the top
+        return m.convert("RGB")
+
+
+def test_typed_hair_is_traced_soft_and_only_inside_the_hair(tmp_path):
+    from genfill.pipeline import select_things
+    pc, comfy = EdgePC(_doc(), exchange=tmp_path), HairComfy()
+    select_things("hair", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(), pc=pc, comfy=comfy)
+    sel = np.asarray(pc.masks[-1])
+    assert comfy.models == ["birefnet_hr_matting.safetensors"]
+    assert sel[600, 300] == 255           # the hair SAM 3 found
+    assert 0 < sel[402, 300] < 255        # its soft strands stay see-through
+    assert sel[900, 300] == 0             # the rest of the person BiRefNet traced is not selected
+    assert sel[600, 96] == 0              # nor solid skin just past the hair's outline, only strands
+
+
+def test_typed_hair_without_the_soft_model_uses_the_standard_one(tmp_path):
+    from genfill.pipeline import select_things
+    pc, comfy = EdgePC(_doc(), exchange=tmp_path), HairComfy(soft_installed=False)
+    select_things("hair", _settings(tmp_path), lambda s: None, lambda f: None, threading.Event(), pc=pc, comfy=comfy)
+    assert comfy.models == ["birefnet.safetensors"] and np.asarray(pc.masks[-1])[600, 300] == 255
+
+
+class RetouchComfy(FakeComfy):
+    """SAM 3: one face (a box), the eyes, eyebrows and lips (small boxes inside it)."""
+    BOXES = {"face": (300, 600, 800, 1300), "eye": (420, 850, 520, 900), "eyebrow": (420, 800, 520, 830),
+             "lips": (480, 1100, 620, 1160)}
+
+    def check_segment(self, model=None): return []
+
+    def run(self, wf, on_progress, cancel):
+        if "detect" not in wf:
+            return super().run(wf, on_progress, cancel)
+        text = wf["seg_text"]["inputs"]["text"]
+        w, h = self.uploads[-1]
+        m = Image.new("RGB", (w, h), (0, 0, 0))
+        key = next(k for k in self.BOXES if k in text)
+        sx, sy = w / 1080, h / 1920
+        x0, y0, x1, y1 = self.BOXES[key]
+        m.paste((255, 255, 255), (int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy)))
+        return m
+
+    def run_all(self, wf, on_progress, cancel):
+        return [self.run(wf, on_progress, cancel)]
+
+
+def _spotty_doc():
+    d = _doc()
+    draw = ImageDraw.Draw(d)
+    for x, y in ((380, 1000), (700, 980), (650, 1220), (400, 1230)):
+        draw.ellipse((x - 6, y - 6, x + 6, y + 6), fill=(190, 80, 70, 255))
+    return d
+
+
+def test_retouch_skin_without_faces_says_so(tmp_path):
+    from genfill.pipeline import new_skin
+    comfy = RetouchComfy()
+    comfy.run_all = lambda *a: []
+    with pytest.raises(UserFacingError, match="faces"):
+        new_skin(_settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+                 pc=EdgePC(_doc(), exchange=tmp_path), comfy=comfy)
+
+
+def test_retouch_skin_takes_only_the_skin_from_the_redraw(tmp_path):
+    from genfill.pipeline import new_skin
+    comfy = RetouchComfy()
+    st = _settings(tmp_path)
+    st.loras = [{"name": "mine.safetensors", "strength": 0.7}]
+    r = new_skin(st, lambda s: None, lambda f: None, threading.Event(), pc=EdgePC(_spotty_doc(), exchange=tmp_path),
+                 comfy=comfy, count=1)
+    a = np.asarray(r.images[0])
+    assert r.layer == "Retouch skin" and len(r.images) == 1
+    assert a[1000, 380, 3] > 200                  # the cheek (skin) comes from the redraw
+    assert a[875, 470, 3] == 0                     # an eye is the photo's own
+    assert a[1130, 550, 3] == 0                    # so are the lips
+    assert a[200, 200, 3] == 0                     # and everything outside the face
+    edits = [wf for wf in comfy.wfs if "detect" not in wf]
+    assert edits and "mine.safetensors" not in str(edits)  # your LoRAs are left out

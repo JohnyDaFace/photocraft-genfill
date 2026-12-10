@@ -99,6 +99,8 @@ def run_job(job: str, canvas: CapturedDocument, settings, status, progress, canc
     elif job == "faces":
         ref = pipeline.load_reference(reference) if reference else None
         result = pipeline.fix_faces(settings, note, progress, cancel, pc=pc, prompt=prompt, reference=ref)
+    elif job == "retouch":
+        result = pipeline.new_skin(settings, note, progress, cancel, pc=pc)
     elif job == "enhance":
         result = pipeline.enhance(settings, note, progress, cancel, pc=pc, prompt=prompt)
     elif job == "depth":

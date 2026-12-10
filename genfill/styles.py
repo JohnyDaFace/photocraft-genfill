@@ -370,7 +370,9 @@ ANGLES = [
     ("Through the frame", "Shot through something in the foreground, a doorway, leaves or a window frame, that "
                           "frames the subject and is softly out of focus."),
 ]
-KEEP_ANGLE = "Keep the same people, faces, clothes, objects and place, seen from this new camera angle."
+# The last sentence: without it a small dog by a woman went missing in 5 of 8 angle changes, with it in 1 of 8
+KEEP_ANGLE = ("Keep the same people, faces, clothes, objects and place, seen from this new camera angle. "
+              "Every person and animal in the picture stays in it, none left out.")
 
 HELP = ('Your styles. Add one to "styles" as {"name": "...", "text": "..."}: describe the look in a sentence or '
         "two (light, colours, medium; real camera or film names for photo looks). Use a built-in style's name "

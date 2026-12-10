@@ -68,8 +68,8 @@ def test_fix_improves_and_changes_the_look(tmp_path, monkeypatch):
                               "Harmonize (select the pasted object)", "Faces", "Change the look", "Relight", "Sky",
                               "Blur & haze"]
     subs = {i[1]: i[2] for i in items if i[0] == "sub"}
-    assert _labels(subs["Faces"]) == ["Sharpen faces", "As typed: “the dog”", "Natural smile", "Look at the camera",
-                                      "Retouch skin", "Younger", "Older", "Replace with face.jpg",
+    assert _labels(subs["Faces"]) == ["Sharpen faces", "Retouch skin", "As typed: “the dog”",
+                                      "Natural smile", "Look at the camera", "Younger", "Older", "Replace with face.jpg",
                                       "Replace with another photo…"]
     assert _labels(subs["Sky"]) == ["Golden sunset", "Clear blue", "Dramatic storm"]
     assert _labels(subs["Relight"]) == ["Golden hour", "Soft studio", "Night"]

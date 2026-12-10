@@ -344,7 +344,7 @@ def merge(original: Image.Image, generated: Image.Image, mask: Image.Image) -> I
 # that mix, so green from a park or white from a bright sky shows round the hair on any new background.
 # "Approximate fast foreground colour estimation" (Forte & Pitié, 2020) works out the subject's colour
 # there from blurred averages: a wide pass (done small, it is smooth anyway) and a fine one at full size.
-EDGE_WIDE, EDGE_FINE, EDGE_WIDE_SIDE = 90, 6, 1024
+EDGE_WIDE, EDGE_FINE, EDGE_WIDE_SIDE, EDGE_TILE = 90, 6, 1024, 128
 
 
 def _box(a: np.ndarray, r: int) -> np.ndarray:
@@ -396,12 +396,27 @@ def clean_edges(rgb: Image.Image, mask: Image.Image) -> tuple[Image.Image, Image
         return np.asarray(im.resize((x1 - x0, y1 - y0), Image.BILINEAR, box=box), np.float32) / 255
 
     img = np.asarray(rgb.convert("RGB").crop((x0, y0, x1, y1)), np.float32) / 255
-    a = m[y0:y1, x0:x1].astype(np.float32) / 255
-    fg, _ = _fuse(img, up(fg), up(bg), a, EDGE_FINE)
+    mc = m[y0:y1, x0:x1]
+    a = mc.astype(np.float32) / 255
+    fg_wide, bg_wide = up(fg), up(bg)
     edges = np.zeros((h, w, 4), np.uint8)
     inner = band[y0:y1, x0:x1]
     crop = edges[y0:y1, x0:x1]
-    crop[..., :3][inner] = (fg[inner] * 255 + 0.5).astype(np.uint8)
-    crop[..., 3][inner] = m[y0:y1, x0:x1][inner]
+    # Only the tiles the edge runs through (a thin strip round a person, not the whole photo). Each tile
+    # carries a margin as wide as the blur, so the result is the same as doing the whole box at once.
+    t, r = EDGE_TILE, EDGE_FINE
+    for ty in range(0, y1 - y0, t):
+        for tx in range(0, x1 - x0, t):
+            tile = inner[ty:ty + t, tx:tx + t]
+            if not tile.any():
+                continue
+            gy0, gx0 = max(0, ty - r), max(0, tx - r)
+            gy1, gx1 = min(y1 - y0, ty + t + r), min(x1 - x0, tx + t + r)
+            got, _ = _fuse(img[gy0:gy1, gx0:gx1], fg_wide[gy0:gy1, gx0:gx1], bg_wide[gy0:gy1, gx0:gx1],
+                           a[gy0:gy1, gx0:gx1], r)
+            got = got[ty - gy0:ty - gy0 + tile.shape[0], tx - gx0:tx - gx0 + tile.shape[1]]
+            out = crop[ty:ty + t, tx:tx + t]
+            out[..., :3][tile] = (got[tile] * 255 + 0.5).astype(np.uint8)
+            out[..., 3][tile] = mc[ty:ty + t, tx:tx + t][tile]
     core = Image.fromarray(np.where(m >= OPAQUE, 255, 0).astype(np.uint8))
     return core, Image.fromarray(edges, "RGBA")

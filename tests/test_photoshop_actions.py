@@ -65,3 +65,13 @@ def test_photoshop_select_sends_the_generated_mask(monkeypatch, tmp_path):
                      on_selection=selected.append, what="sky")
     assert result == "Selected sky"
     assert selected[0].size == (8, 6)
+
+
+def test_retouch_skin_runs_for_photoshop(tmp_path: Path, monkeypatch):
+    from genfill import pipeline
+    seen = []
+    monkeypatch.setattr(pipeline, "new_skin", lambda *a, **k: seen.append(k.get("pc")) or "results")
+    canvas = CapturedDocument(Image.new("RGBA", (8, 6)), None, tmp_path)
+    assert run_job("retouch", canvas, Settings(exchange_dir=str(tmp_path)), lambda s: None, lambda f: None,
+                   None) == "results"
+    assert seen == [canvas]

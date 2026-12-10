@@ -32,7 +32,7 @@ from .photoshoot import SHOT_COUNTS, reshoot, run_photoshoot
 from .picker import Picker
 from .style_panel import StylePanel
 from .pipeline import (CREATE_CHOICES, EXPAND_CHOICES, FIND, MAX_VARIATIONS, Placed, Results, UserFacingError, create, create_size,
-                       SWAP_GONE, depth_effect, depth_select, enhance, expand, fix_faces, generate, load_reference, place, remove_background,
+                       SWAP_GONE, depth_effect, depth_select, enhance, expand, fix_faces, generate, new_skin, load_reference, place, remove_background,
                        remove_things, results_for_layer, run_upscale, select_things, similar, sketch_to_image, swap)
 from .settings import SETTINGS_FILE, Settings
 from .settings_dialog import SettingsDialog
@@ -698,7 +698,8 @@ class App:
         """What improves the picture or changes its look (taking things out is under Remove)."""
         typed, short, hint = self._typed()
         preset = lambda name: lambda: self.use_preset(name)  # noqa: E731
-        faces = [("item", "Sharpen faces", lambda: self.start("faces"))]
+        faces = [("item", "Sharpen faces", lambda: self.start("faces")),
+                 ("item", "Retouch skin", lambda: self.start("retouch"))]
         if typed:  # only when picked: text left in the box must never change what plain Fix faces does
             faces.append(("item", f"As typed: “{short}”", lambda: self.start("faces", choice="typed")))
         faces += self.preset_items("Portrait") + [("sep",)]
@@ -1013,7 +1014,7 @@ class App:
         elif job == "create":
             self.settings.create_choice = choice or self.settings.create_choice
             self.settings.remember_prompt(prompt)
-        elif job in ("select", "remove_things", "cutout", "faces", "enhance", "photoshoot", "reshoot", "depth",
+        elif job in ("select", "remove_things", "cutout", "faces", "retouch", "enhance", "photoshoot", "reshoot", "depth",
                      "depth_select") or preset:
             pass
         else:
@@ -1093,6 +1094,10 @@ class App:
                 ref = load_reference(reference) if reference else None
                 return self._offer(fix_faces(settings, status, progress, cancel, prompt=extra, reference=ref),
                                    settings, status)
+            self.say("Looking for faces…", None)
+        elif job == "retouch":
+            def fn(_prompt, settings, status, progress, cancel):
+                return self._offer(new_skin(settings, status, progress, cancel), settings, status)
             self.say("Looking for faces…", None)
         elif job == "create":
             shape, reference = self.settings.create_choice, self.reference

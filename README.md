@@ -386,7 +386,7 @@ only there.
 | Remove › Reflections › on windows / on glasses | Shop windows, glass doors, display cases; eyes hidden behind shiny lenses. The colours stay the original's, and your LoRAs are not used for these. Busy reflections (people, shop fronts) may only fade: select just the glass so nothing else changes, and make a few results to pick from |
 | Blur & haze › Portrait lens (redrawn) | A portrait-lens look drawn by the model; the subject stays sharp. For a blur that leaves every pixel of the subject as it is, use *Lens blur* (see Depth below) |
 | Relight › golden hour / soft studio / night | Changes the lighting of the whole scene |
-| Faces › smile, look at the camera, retouch skin, younger, older | One person in the photo; select the face for the most control |
+| Faces › smile, look at the camera, younger, older | One person in the photo; select the face for the most control |
 
 Keep the selection as it is while choosing; if it changes, the window asks you to put it back or Generate again
 so the result can't land in the wrong place.
@@ -460,6 +460,8 @@ choose from. How far the light and colour may change is `enhance_strength` in th
   `birefnet.safetensors` installed (see Remove background below), each thing SAM 3 finds is also traced by
   BiRefNet for its exact shape, holes included: *bicycle* selects the bike without the wall seen through its
   wheels. This applies to typed Select, Remove and Remove background, and takes about a second per thing.
+  *hair*, *fur* or *beard* is traced with the soft-edge model when it is installed, so strands stay
+  see-through in the selection (for colouring hair, for example).
 - **Remove › “dog”**, **People** or **Cars** finds them, selects them and fills them away like Remove (you choose
   from the results as usual). Only the found shapes are redrawn, not a box around them.
 - **Remove › Remove background** puts a layer mask on the active layer that hides everything but the main subject,
@@ -497,6 +499,11 @@ The first use loads the depth model (about a minute); after that it takes a few 
   layer holding just the faces with soft edges: lower its opacity or erase a face you'd rather keep. It ignores
   the prompt box. To change faces, type a wish ("smiling", "eyes open") and pick **Faces › As typed: “smiling”**
   instead: FLUX redraws the faces to match, so they change more.
+- **Retouch skin** gives the face clean new skin. SAM 3 finds each face and its eyes, eyebrows and lips; FLUX is
+  shown each face up close and told to clean only the skin (acne, spots, redness), keeping the person, the light
+  and every shadow. Only the skin is taken from its picture (the eyes, brows and lips stay the photo's own), and the
+  photo's finest skin grain is added back so it doesn't look airbrushed. Your LoRAs are left out of it (they would
+  change the person's look). It arrives as one layer holding just the skin: lower its opacity for a lighter touch.
 - **Faces › Replace with a photo…** puts the person in that photo in place of one person in your picture. It
   changes the face inside your selection (draw a rough box around it), or the biggest face when nothing is
   selected. It asks for the photo every time, so a different person gets their own; to use the same photo

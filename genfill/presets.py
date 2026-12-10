@@ -45,9 +45,6 @@ PRESETS: list[tuple[str, str]] = [
      "Make the person smile naturally and warmly." + KEEP),
     ("Portrait: look at the camera",
      "Make the person look straight into the camera." + KEEP),
-    ("Portrait: retouch skin",
-     "Retouch the skin: remove blemishes and redness, even out the tone, keep natural skin texture and "
-     "pores. Do not change the face's shape or features." + KEEP),
     ("Portrait: younger",
      "Make the person look about ten years younger, naturally." + KEEP),
     ("Portrait: older",
