@@ -28,6 +28,7 @@ The other tools sit in the bar's menus, grouped by what they do:
   - **Restore old photo**, **Colorize** black & white, **Harmonize** a pasted object into the scene.
   - **Faces**: every face restored up close, sharper but the same person; retouch, smile, younger or older; or
     **replace** a face with the person in another photo, keeping the expression and pose.
+  - **Makeup**: a ready-made look, your own words, or the makeup copied from a photo of someone wearing it.
   - **Relight**, **Sky** replacement and **Blur & haze** (lens blur, haze in the distance, fog).
 - **Resize**: **Expand** makes the canvas bigger (16:9, 4:5, 1:1… or a margin all round) and fills the new
   edges to match, like Photoshop's Generative Expand. **Upscale** (2× or 4×) redraws the whole image larger with
@@ -505,8 +506,16 @@ The first use loads the depth model (about a minute); after that it takes a few 
 - **Retouch skin** gives the face clean new skin. SAM 3 finds each face and its eyes, eyebrows and lips; FLUX is
   shown each face up close and told to clean only the skin (acne, spots, redness), keeping the person, the light
   and every shadow. Only the skin is taken from its picture (the eyes, brows and lips stay the photo's own), and the
-  photo's finest skin grain is added back so it doesn't look airbrushed. Your LoRAs are left out of it (they would
-  change the person's look). It arrives as one layer holding just the skin: lower its opacity for a lighter touch.
+  photo's finest skin grain is added back so it doesn't look airbrushed. It arrives as one layer holding just the
+  skin: lower its opacity for a lighter touch.
+- **Makeup** (Fix › Makeup) puts makeup on every face. Pick a ready-made look (Natural, Soft glam, Smoky evening,
+  Classic red lips, Colourful), type your own and pick **As typed** ("green eyeshadow, nude lips"), or pick **From a
+  photo…**: a photo of someone wearing the makeup you want, best a clear face turned about the same way. Its eyeshadow,
+  liner, lashes, brows, blush and lipstick go onto the person in your picture, replacing any makeup they already
+  wear. It works on faces turned to the side, in profile, looking down or small in the frame, and the photo can be
+  turned a different way from yours. The person keeps their own face, age, wrinkles and expression; the eyeballs
+  and the skin under the eyes stay the photo's own (makeup they wore there is taken off). It arrives as one layer
+  holding just the face: lower its opacity for a lighter touch.
 - **Faces › Replace with a photo…** puts the person in that photo in place of one person in your picture. It
   changes the face inside your selection (draw a rough box around it), or the biggest face when nothing is
   selected. It asks for the photo every time, so a different person gets their own; to use the same photo
@@ -544,7 +553,6 @@ port, and:
 - **Model LoRAs**: choose a LoRA available in ComfyUI from the dropdown and set its strength (0–2) beside it.
   **Add LoRA** adds another row; **None** turns model LoRAs off. Each built-in image model remembers its choices.
   This does not change the separate Replace face LoRA or LoRAs inside your own workflow.
-  Expand leaves them out: a LoRA trained on something else painted its own picture into the new sides.
 - **Check compatibility**: after a PhotoCraft update, runs every PhotoCraft step this window uses and shows
   OK/FAIL for each. It may open and close a test tab; your open documents are not touched. The window also checks
   at startup and refuses to run a step PhotoCraft no longer supports rather than do something unexpected.

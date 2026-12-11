@@ -1,10 +1,24 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 — 2026-12-11
 
 ### Added
 
+- Makeup (Fix › Makeup) on every face: five ready-made looks (Natural, Soft glam, Smoky evening, Classic red lips, Colourful), your own words (As typed), or the makeup copied from a photo of someone wearing it. Any makeup the person already wears is replaced; their face, age and expression stay. Works on turned, profile, downward and small faces, in PhotoCraft and Photoshop.
+- Retouch skin (Fix › Faces) gives each face clean new skin: acne, spots and redness go, while the shadows, wrinkles, eyes, brows and lips stay the photo's own and its fine skin grain is added back. It replaces the "Portrait: retouch skin" preset, which flattened the face's shadows.
 - Gothic storybook style (Art tab): elongated, expressive characters in distressed gouache, framed by black thorny trees, with golden swirls, misty teal and forest green, warm amber light and gold corner filigree.
+- Three-quarter back angle; the Angles tab is now in four sections (Height & tilt, Turn round the subject, How close, Lens & point of view), with the turn-round angles in order from the front to behind.
+- Remove background has a "soft edges (hair, fur)" choice that keeps fine strands; see-through edges get a clean-edges layer in the subject's own colour, so the old background no longer tints the hair.
+
+### Changed
+
+- Typed Select, Remove and Remove background trace each thing's exact shape, so holes come out (a bicycle without the wall seen through its wheels). Typed hair, fur or beard keeps its soft, see-through edge.
+- Remove background's edge clean-up is about three times faster on large photos.
+- Angle changes keep every person and animal in the picture.
+
+### Fixed
+
+- Expand no longer copies a blurry version of the photo into the new sides, and the horizon stays aligned.
 
 ## 1.4.0 — 2026-11-12
 

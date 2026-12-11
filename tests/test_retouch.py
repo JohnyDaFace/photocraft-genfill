@@ -42,3 +42,25 @@ def test_grain_is_added_back_without_the_spots():
     assert cheek.std() > 1.5                                   # grain again, not a flat colour
     spot = out[444:457, 174:187]
     assert np.abs(spot.mean((0, 1)) - SKIN).max() < 12         # the spot did not come back
+
+
+def test_makeup_leaves_the_skin_under_the_eyes_and_the_eyeballs_alone():
+    _, face, feats = _face()
+    eyes = feats  # the made-up face's features are just the two eyes
+    m = np.asarray(retouch.makeup_mask(face, eyes))
+    assert m[292, 230] < 40            # the eyeball
+    assert m[270, 230] > 200           # the eyelid above it (eyeshadow)
+    assert m[330, 230] < 60            # under the eye
+    assert m[560, 300] > 200           # the chin, lips and cheeks are open
+
+
+def test_under_the_eyes_old_makeup_comes_off_but_new_colour_does_not_go_on():
+    _, face, feats = _face()
+    band = np.asarray(retouch.under_eyes(face, feats)) > 128
+    skin = np.full((*band.shape, 3), (200, 150, 130), np.uint8)
+    worn = skin.copy(); worn[band] = (60, 60, 70)        # dark smoky makeup the person wore
+    green = skin.copy(); green[band] = (60, 140, 70)     # eyeshadow the model ran under the eye
+    take = lambda o, g: np.asarray(retouch.bare_under_eyes(  # noqa: E731
+        Image.fromarray(o), Image.fromarray(g), face, feats, feats))
+    assert take(worn, skin)[band].mean() > 150
+    assert take(skin, green)[band].max() == 0

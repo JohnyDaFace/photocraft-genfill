@@ -1400,3 +1400,50 @@ def test_retouch_skin_takes_only_the_skin_from_the_redraw(tmp_path):
     assert a[200, 200, 3] == 0                     # and everything outside the face
     edits = [wf for wf in comfy.wfs if "detect" not in wf]
     assert edits and "mine.safetensors" not in str(edits)  # your LoRAs are left out
+
+
+def _prompt_of(wf):
+    return next(n["inputs"]["text"] for n in wf.values() if isinstance(n, dict) and "text" in n.get("inputs", {})
+                and isinstance(n["inputs"]["text"], str) and len(n["inputs"]["text"]) > 40)
+
+
+def test_makeup_look_changes_the_face_but_not_the_eyeballs(tmp_path):
+    from genfill.pipeline import makeup
+    comfy = RetouchComfy()
+    st = _settings(tmp_path)
+    st.loras = [{"name": "mine.safetensors", "strength": 0.7}]
+    r = makeup(st, lambda s: None, lambda f: None, threading.Event(), pc=EdgePC(_doc(), exchange=tmp_path),
+               comfy=comfy, count=1, look="Soft glam")
+    a = np.asarray(r.images[0])
+    assert r.layer == "Makeup: Soft glam"
+    assert a[1130, 550, 3] > 200          # the lips (lipstick)
+    assert a[815, 470, 3] > 200           # the brows
+    assert a[1000, 380, 3] > 200          # the cheek (blush)
+    assert a[875, 470, 3] == 0            # the eyeball stays the photo's own
+    assert a[200, 200, 3] == 0            # outside the face
+    edits = [wf for wf in comfy.wfs if "detect" not in wf]
+    text = _prompt_of(edits[0])
+    assert "soft glam" in text.lower() and "already wears is replaced" in text
+    assert "mine.safetensors" not in str(edits)
+
+
+def test_makeup_from_a_photo_shows_its_face_as_image_2(tmp_path):
+    from genfill.pipeline import makeup
+    comfy = RetouchComfy()
+    ref = Image.new("RGB", (1080, 1920), (180, 120, 110))
+    r = makeup(_settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+               pc=EdgePC(_doc(), exchange=tmp_path), comfy=comfy, count=1, reference=ref)
+    assert r.layer == "Makeup from a photo"
+    edit = [wf for wf in comfy.wfs if "detect" not in wf][0]
+    assert "genfill_face_ref.png" in str(edit) and "image 2" in _prompt_of(edit)
+
+
+def test_typed_makeup_uses_the_words_and_unknown_looks_are_refused(tmp_path):
+    from genfill.pipeline import makeup
+    comfy = RetouchComfy()
+    makeup(_settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+           pc=EdgePC(_doc(), exchange=tmp_path), comfy=comfy, count=1, typed="green eyeshadow, nude lips")
+    assert "green eyeshadow, nude lips" in _prompt_of([wf for wf in comfy.wfs if "detect" not in wf][0])
+    with pytest.raises(UserFacingError, match="no makeup look"):
+        makeup(_settings(tmp_path), lambda s: None, lambda f: None, threading.Event(),
+               pc=EdgePC(_doc(), exchange=tmp_path), comfy=RetouchComfy(), count=1, look="Clown")

@@ -924,7 +924,7 @@ def _size(box) -> tuple[int, int]:
 
 
 def _face_parts(settings: Settings, status: Status, progress: Progress, cancel, pc, comfy, steps: int):
-    """(doc, image, flat RGB, [one mask per face], eyes + eyebrows + lips), found by SAM 3."""
+    """(doc, image, flat RGB, [one mask per face], eyes + eyebrows + lips, eyes), found by SAM 3."""
     try:
         status("Reading the image from PhotoCraft…")
         doc, image = _read(pc)
@@ -933,7 +933,7 @@ def _face_parts(settings: Settings, status: Status, progress: Progress, cancel, 
         faces = [m for m in _segment_each(rgb, "face", settings, cancel, comfy)
                  if min(_size(m.getbbox())) >= FACE_MIN_SIDE // 4][:FACE_MAX]
         if not faces:
-            raise UserFacingError("Couldn't find faces big enough to retouch in the picture.")
+            raise UserFacingError("Couldn't find faces big enough in the picture.")
         parts = []
         for i, what in enumerate(("eye", "eyebrow", "lips")):
             if cancel.is_set():
@@ -944,60 +944,62 @@ def _face_parts(settings: Settings, status: Status, progress: Progress, cancel, 
     except ComfyError as e:
         raise UserFacingError(str(e)) from e
     features = ImageChops.lighter(ImageChops.lighter(parts[0], parts[1]), parts[2])
-    return doc, image, rgb, faces, features
+    return doc, image, rgb, faces, features, parts[0]
 
 
-NEW_SKIN_PROMPT = ("Retouch only the skin: remove the acne, spots, blemishes and redness, leaving clear, even, healthy "
-                   "skin with natural pores and fine texture. Keep everything else exactly the same: the same person, "
-                   "face shape, expression, the same lighting, every shadow and highlight, eyes, eyebrows, lips, hair "
-                   "and background.")
-
-
-def new_skin(settings: Settings, status: Status, progress: Progress, cancel, pc=None, comfy=None,
-             count: int | None = None) -> Results:
-    """Retouch skin: clean new skin drawn by the model. SAM 3 finds each face and its eyes, eyebrows and lips;
-    the model is shown each face up close and told to clean only the skin; only the skin is taken from its
-    picture (the eyes, brows and lips stay the photo's own), with the photo's finest skin grain added back, so
-    it looks like skin and not airbrushed. Your LoRAs are left out: they would change the person's look.
-    The result is a layer holding just the skin."""
+def _redraw_faces(settings: Settings, status: Status, progress: Progress, cancel, pc, comfy, count: int | None,
+                  prompt: str, area, doing: str, name: str, reference: Image.Image | None = None,
+                  also=None) -> Results:
+    """Each face (SAM 3) shown up close to the edit model with `prompt` (and `reference` as image 2); only
+    `area(face, features, eyes)` of its picture is kept, with the photo's finest skin grain added back on the
+    skin; `also(original, redraw, face, features, eyes)`, if given, adds more of the redraw. Your LoRAs are left
+    out: they would change the person's look. A layer holding just that area."""
     from . import retouch
     pc, comfy = _clients(settings, pc, comfy)
     count = max(1, min(MAX_VARIATIONS, count or settings.variations))
-    doc, image, rgb, faces, features = _face_parts(settings, status, progress, cancel, pc, comfy, 4)
+    doc, image, rgb, faces, features, eyes = _face_parts(settings, status, progress, cancel, pc, comfy, 4)
     models = replace(settings, loras=[]).workflow_models
     jobs = []
     for face in faces:
         box = face.point(lambda v: 255 if v > 127 else 0).getbbox() or face.getbbox()
         crop = imaging.around(box, rgb.size, FACE_CONTEXT / 2, FACE_MIN_SIDE * 2)
-        jobs.append((crop, face, retouch.skin_mask(face, features)))
+        jobs.append((crop, face, area(face, features, eyes)))
     images, total, done = [], count * len(jobs), 0
     try:
         comfy.check()
+        refs = []
+        if reference is not None:
+            status("Looking for the face in the reference picture…")
+            ref_face = _reference_face(reference, settings, progress, cancel, comfy)
+            refs = [comfy.upload(_reference_upload(ref_face, settings.megapixels), "genfill_face_ref.png")]
         uploads = []
         for i, (crop, _, _) in enumerate(jobs):
             ww, wh = imaging.crop_working_size(crop[2] - crop[0], crop[3] - crop[1], settings.megapixels)
-            uploads.append((comfy.upload(rgb.crop(crop).resize((ww, wh), Image.LANCZOS), f"genfill_skin{i}.png"),
+            uploads.append((comfy.upload(rgb.crop(crop).resize((ww, wh), Image.LANCZOS), f"genfill_face{i}.png"),
                             ww, wh))
         for k in range(count):
             layer, alpha = rgb.copy(), Image.new("L", rgb.size, 0)
-            for (crop, face, skin), (name, ww, wh) in zip(jobs, uploads):
+            for (crop, face, m_full), (up, ww, wh) in zip(jobs, uploads):
                 if cancel.is_set():
                     raise UserFacingError("Cancelled.")
-                status(f"New skin for face {done % len(jobs) + 1} of {len(jobs)}"
+                status(f"{doing} face {done % len(jobs) + 1} of {len(jobs)}"
                        + (f" (result {k + 1} of {count})" if count > 1 else "") + "…")
                 progress(0.5 + 0.5 * done / total)
-                wf = build_edit_workflow(name, NEW_SKIN_PROMPT, random.randint(0, 2**32 - 1), settings.steps, ww, wh,
-                                         models, (), denoise=1.0, self_reference=True)
+                wf = build_edit_workflow(up, prompt, random.randint(0, 2**32 - 1), settings.steps, ww, wh,
+                                         models, refs, denoise=1.0, self_reference=True)
                 cw, ch = crop[2] - crop[0], crop[3] - crop[1]
                 out = comfy.run(wf, lambda _f: None, cancel).convert("RGB").resize((cw, ch), Image.LANCZOS)
-                m = skin.crop(crop)
+                m = m_full.crop(crop)
                 out = imaging.match_colors(rgb.crop(crop), out, m)
+                if also is not None:
+                    m = ImageChops.lighter(m, also(rgb.crop(crop), out, face.crop(crop), features.crop(crop),
+                                                   eyes.crop(crop)))
                 out = retouch.add_grain(out, rgb.crop(crop), face.crop(crop), features.crop(crop))
                 layer.paste(out, crop[:2], m)
                 alpha.paste(ImageChops.lighter(alpha.crop(crop), m), crop[:2])
                 done += 1
             result = layer.convert("RGBA")
-            result.putalpha(alpha)  # just the skin, soft edges
+            result.putalpha(alpha)  # just that area, soft edges: lower the layer's opacity for less
             images.append(result)
         progress(1.0)
     except ComfyError as e:
@@ -1009,7 +1011,73 @@ def new_skin(settings: Settings, status: Status, progress: Progress, cancel, pc=
         seen = image.copy()
         seen.alpha_composite(im)
         previews.append(_preview(seen, show))
-    return Results(images, previews, "Retouch skin", False, image.size, doc.selection)
+    return Results(images, previews, name, False, image.size, doc.selection)
+
+
+NEW_SKIN_PROMPT = ("Retouch only the skin: remove the acne, spots, blemishes and redness, leaving clear, even, healthy "
+                   "skin with natural pores and fine texture. Keep everything else exactly the same: the same person, "
+                   "face shape, expression, the same lighting, every shadow and highlight, eyes, eyebrows, lips, hair "
+                   "and background.")
+
+
+def new_skin(settings: Settings, status: Status, progress: Progress, cancel, pc=None, comfy=None,
+             count: int | None = None) -> Results:
+    """Retouch skin: clean new skin drawn by the model; only the skin is kept (the eyes, brows and lips stay the
+    photo's own), with the photo's finest skin grain added back, so it looks like skin and not airbrushed."""
+    from . import retouch
+    return _redraw_faces(settings, status, progress, cancel, pc, comfy, count, NEW_SKIN_PROMPT,
+                         lambda face, features, _eyes: retouch.skin_mask(face, features), "New skin for",
+                         "Retouch skin")
+
+
+# "Makeup only sits on top of the skin… own age, wrinkles": without it the light looks smoothed an older face
+MAKEUP_KEEP = (" Any makeup the person already wears is replaced by this, not mixed with it. Makeup only sits on top "
+               "of the skin: keep the person exactly as they are, with their own age, skin texture, pores, "
+               "wrinkles and lines, face shape, features, expression, eyes, hair, head angle, lighting and "
+               "background. Only the makeup changes.")
+MAKEUP_LOOKS = [
+    ("Natural", "Give the person natural everyday makeup: a light even base, soft brown mascara, groomed brows, a "
+                "touch of peach blush and a rosy nude lip."),
+    ("Soft glam", "Give the person soft glam makeup: warm bronze and champagne shimmer eyeshadow, a thin winged "
+                  "liner, full lashes, sculpted cheeks with soft blush, glossy pink-nude lips."),
+    ("Smoky evening", "Give the person evening makeup: a soft smoky eye, grey-brown eyeshadow on the lids blended "
+                      "softly into the crease, smudged dark liner close to the lashes, mascara, and a deep berry "
+                      "lipstick."),
+    ("Classic red lips", "Give the person classic makeup: a fine black cat-eye liner, mascara, soft neutral "
+                         "eyeshadow and a bold matte red lipstick."),
+    ("Colourful", "Give the person colourful makeup: purple and pink eyeshadow on the lids, a coloured winged liner, "
+                  "a light pink blush on the cheekbones and glossy fuchsia lips."),
+]
+MAKEUP_TRANSFER = ("Apply the makeup from image 2 to the person in image 1, matching it closely: the same eyeshadow "
+                   "colours and placement, eyeliner shape, mascara, brow colour, blush, and the same lipstick colour "
+                   "and finish (matte or gloss).")
+
+
+def makeup(settings: Settings, status: Status, progress: Progress, cancel, pc=None, comfy=None,
+           count: int | None = None, look: str = "", typed: str = "", reference: Image.Image | None = None
+           ) -> Results:
+    """Makeup on every face: a ready-made `look` (MAKEUP_LOOKS), what was `typed` ("purple eyeshadow, nude
+    lips"), or the makeup in a `reference` photo (transfer: its face is image 2). The whole face is taken from
+    the model's picture apart from the eyeballs, which stay the photo's own."""
+    from . import retouch
+    if reference is not None:
+        prompt, name = MAKEUP_TRANSFER, "Makeup from a photo"
+    elif typed.strip():
+        # where each part goes: typed alone ("green eyeshadow") painted big blobs round and under the eyes
+        prompt, name = (f"Give the person this makeup: {typed.strip().rstrip('.')}. Applied the way a professional "
+                        "makeup artist would: eyeshadow only on the eyelids up to the crease, never under the eyes; "
+                        "liner along the lash line; blush on the cheekbones; lipstick on the lips; all softly "
+                        "blended. Each colour goes only on the part it is named for (nude lips are a soft warm "
+                        "pink-beige close to the person's own lip colour, never grey or brown, and never the "
+                        "eyeshadow's colour)."), "Makeup"
+    else:
+        text = dict(MAKEUP_LOOKS).get(look)
+        if text is None:
+            raise UserFacingError(f"There's no makeup look called '{look}'.")
+        prompt, name = text, f"Makeup: {look}"
+    return _redraw_faces(settings, status, progress, cancel, pc, comfy, count, prompt + MAKEUP_KEEP,
+                         lambda face, _features, eyes: retouch.makeup_mask(face, eyes), "Makeup for", name,
+                         reference=reference, also=retouch.bare_under_eyes)
 
 
 def fix_faces(settings: Settings, status: Status, progress: Progress, cancel, pc=None, comfy=None,

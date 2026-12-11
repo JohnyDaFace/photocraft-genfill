@@ -12,7 +12,7 @@ def _bar(tmp_path, monkeypatch, typed="", reference=None, mode="image"):
                           started=[], menus=[],
                           prompt=SimpleNamespace(get=lambda: typed), sel_btn=1, fix_btn=2, size_btn=3, create_btn=4, rm_btn=5,
                           _edit_shoots=print, _pick_shoot=print, _set_shoot_count=print, _set_create_choice=print,
-                          _replace_face_with_photo=print, use_preset=print,
+                          _replace_face_with_photo=print, _makeup_from_photo=print, use_preset=print,
                           choose_create_second=print, clear_create_second=print,
                           choose_reference=print, clear_reference=print, ref_btn=6)
     bar.start = lambda job, **kw: bar.started.append((job, kw))
@@ -65,12 +65,14 @@ def test_fix_improves_and_changes_the_look(tmp_path, monkeypatch):
     anchor, items = bar.menus[0]
     assert anchor == 2
     assert _labels(items) == ["Fix", "Enhance: crisper, better light", "Restore old photo", "Colorize black & white",
-                              "Harmonize (select the pasted object)", "Faces", "Change the look", "Relight", "Sky",
+                              "Harmonize (select the pasted object)", "Faces", "Makeup", "Change the look", "Relight", "Sky",
                               "Blur & haze"]
     subs = {i[1]: i[2] for i in items if i[0] == "sub"}
     assert _labels(subs["Faces"]) == ["Sharpen faces", "Retouch skin", "As typed: “the dog”",
                                       "Natural smile", "Look at the camera", "Younger", "Older", "Replace with face.jpg",
                                       "Replace with another photo…"]
+    assert _labels(subs["Makeup"]) == ["Natural", "Soft glam", "Smoky evening", "Classic red lips", "Colourful",
+                                       "As typed: “the dog”", "From face.jpg", "From another photo…"]
     assert _labels(subs["Sky"]) == ["Golden sunset", "Clear blue", "Dramatic storm"]
     assert _labels(subs["Relight"]) == ["Golden hour", "Soft studio", "Night"]
     subs["Sky"][0][2]()

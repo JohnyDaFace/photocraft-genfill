@@ -32,7 +32,7 @@ from .photoshoot import SHOT_COUNTS, reshoot, run_photoshoot
 from .picker import Picker
 from .style_panel import StylePanel
 from .pipeline import (CREATE_CHOICES, EXPAND_CHOICES, FIND, MAX_VARIATIONS, Placed, Results, UserFacingError, create, create_size,
-                       SWAP_GONE, depth_effect, depth_select, enhance, expand, fix_faces, generate, new_skin, load_reference, place, remove_background,
+                       SWAP_GONE, depth_effect, depth_select, enhance, expand, fix_faces, generate, makeup, MAKEUP_LOOKS, new_skin, load_reference, place, remove_background,
                        remove_things, results_for_layer, run_upscale, select_things, similar, sketch_to_image, swap)
 from .settings import SETTINGS_FILE, Settings
 from .settings_dialog import SettingsDialog
@@ -709,6 +709,15 @@ class App:
             faces.append(("item", f"Replace with {name}", lambda: self.start("faces", choice="reference")))
         faces.append(("item", "Replace with another photo…" if self.reference else "Replace with a photo…",
                       self._replace_face_with_photo))
+        makeup = [("item", look, lambda look=look: self.start("makeup", choice=look)) for look, _ in MAKEUP_LOOKS]
+        if typed:  # only when picked, like the faces
+            makeup.append(("item", f"As typed: “{short}”", lambda: self.start("makeup", choice="typed")))
+        makeup.append(("sep",))
+        if self.reference:
+            ref_name = Path(self.reference).name
+            ref_name = ref_name if len(ref_name) <= 28 else ref_name[:27] + "…"
+            makeup.append(("item", f"From {ref_name}", lambda: self.start("makeup", choice="photo")))
+        makeup.append(("item", "From another photo…" if self.reference else "From a photo…", self._makeup_from_photo))
         blur = [("item", "Lens blur: subject sharp", lambda: self.start("depth", choice="blur"))]
         if typed:  # focus on the typed thing only when picked
             blur.append(("item", f"Lens blur: “{short}” sharp", lambda: self.start("depth", choice="blur", what=typed)))
@@ -721,11 +730,17 @@ class App:
                  ("item", "Colorize black & white", preset("Colorize black & white")),
                  ("item", "Harmonize (select the pasted object)", preset("Harmonize (select the pasted object)")),
                  ("sub", "Faces", faces),
+                 ("sub", "Makeup", makeup),
                  ("sep",), ("header", "Change the look"),
                  ("sub", "Relight", self.preset_items("Relight")),
                  ("sub", "Sky", self.preset_items("Sky")),
                  ("sub", "Blur & haze", blur)]
         self._menu(self.fix_btn, items)
+
+    def _makeup_from_photo(self) -> None:
+        """Always asks which photo: the makeup to copy, best a face turned the same way."""
+        if self.choose_reference(title="Photo with the makeup to copy: a clear face, best turned the same way"):
+            self.start("makeup", choice="photo")
 
     def _replace_face_with_photo(self) -> None:
         """Always asks which photo: each person needs their own."""
@@ -1014,7 +1029,7 @@ class App:
         elif job == "create":
             self.settings.create_choice = choice or self.settings.create_choice
             self.settings.remember_prompt(prompt)
-        elif job in ("select", "remove_things", "cutout", "faces", "retouch", "enhance", "photoshoot", "reshoot", "depth",
+        elif job in ("select", "remove_things", "cutout", "faces", "retouch", "makeup", "enhance", "photoshoot", "reshoot", "depth",
                      "depth_select") or preset:
             pass
         else:
@@ -1035,9 +1050,10 @@ class App:
                 self.say(f"Creating a {shape} picture…", None)
             else:
                 reference = (self.reference if choice == "reference" else None) if job == "faces" \
+                    else (self.reference if choice == "photo" else None) if job == "makeup" \
                     else (self.reference if not preset else None)
                 photoshop_prompt = (self.prompt.get().strip() if job == "enhance" or
-                                    (job == "faces" and choice == "typed") else prompt)
+                                    (job in ("faces", "makeup") and choice == "typed") else prompt)
                 def fn(prompt_, settings, status, progress, cancel):
                     return self._photoshop_action(job, photoshop_prompt, settings, status, progress, cancel,
                                                   choice=choice, factor=factor, what=what, label=label,
@@ -1094,6 +1110,15 @@ class App:
                 ref = load_reference(reference) if reference else None
                 return self._offer(fix_faces(settings, status, progress, cancel, prompt=extra, reference=ref),
                                    settings, status)
+            self.say("Looking for faces…", None)
+        elif job == "makeup":
+            reference = self.reference if choice == "photo" else None
+            typed_text = self.prompt.get().strip() if choice == "typed" else ""
+
+            def fn(_prompt, settings, status, progress, cancel):
+                ref = load_reference(reference) if reference else None
+                return self._offer(makeup(settings, status, progress, cancel, look=choice or "", typed=typed_text,
+                                          reference=ref), settings, status)
             self.say("Looking for faces…", None)
         elif job == "retouch":
             def fn(_prompt, settings, status, progress, cancel):

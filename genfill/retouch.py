@@ -1,5 +1,5 @@
-"""Skin for Retouch skin (pipeline.new_skin): the skin mask, and the photo's own fine skin grain added back to the
-skin the model drew, which comes out a little airbrushed. The grain is taken after the spots are healed (as a
+"""For Retouch skin and Makeup (pipeline.new_skin, pipeline.makeup): where the face is redrawn, and the photo's
+own fine skin grain added back to the skin the model drew, which comes out a little airbrushed. The grain is taken after the spots are healed (as a
 healing brush does), so no acne comes back with it.
 
 Sizes scale with the face (f: the side of a square as big as the face), so a small face in a group photo and a
@@ -7,7 +7,7 @@ close-up get the same treatment."""
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from .imaging import _box
 
@@ -113,6 +113,51 @@ def skin_mask(face: Image.Image, features: Image.Image) -> Image.Image:
     return skin.filter(ImageFilter.GaussianBlur(max(1.0, f / 120)))
 
 
+def makeup_mask(face: Image.Image, eyes: Image.Image) -> Image.Image:
+    """Where makeup goes: the whole face (a little beyond, for brows and blush at the edge) without the eyeballs,
+    which stay as they are (lids, liner and lashes do change), soft-edged."""
+    f = max(1.0, float(np.sqrt((np.asarray(face) > 127).sum())))
+    eyeballs = eyes.convert("L").filter(ImageFilter.MinFilter(2 * max(1, round(f / 80)) + 1))
+    area = ImageChops.subtract(face.convert("L").filter(ImageFilter.MaxFilter(2 * max(1, round(f / 50)) + 1)), eyeballs)
+    # below each eye stays the photo's own: asked for "green
+    # eyeshadow", the model painted it under the eyes too, in 2 of 2 tries. bare_under_eyes takes the redraw
+    # back there where it is bare skin, wiping makeup the person already wore
+    area = ImageChops.subtract(area, under_eyes(face, eyes))
+    return area.filter(ImageFilter.GaussianBlur(max(1.0, f / 100)))
+
+
+def under_eyes(face: Image.Image, eyes: Image.Image) -> Image.Image:
+    """A soft band below each eye, from the lower lashes down."""
+    from .imaging import shapes
+    f = max(1.0, float(np.sqrt((np.asarray(face) > 127).sum())))
+    under = Image.new("L", face.size, 0)
+    draw = ImageDraw.Draw(under)
+    for x0, y0, x1, y1 in shapes(eyes)[:4]:
+        ew, eh = x1 - x0, max(4, y1 - y0)
+        # from the lower lashes (green painted the gap left below them) and past both corners
+        draw.ellipse((x0 - ew * 0.3, y1 - eh * 0.1, x1 + ew * 0.3, y1 + eh * 1.9), fill=255)
+    return under.filter(ImageFilter.GaussianBlur(max(1.0, f / 60)))
+
+
+def bare_under_eyes(original: Image.Image, new: Image.Image, face: Image.Image, features: Image.Image,
+                    eyes: Image.Image) -> Image.Image:
+    """Where below the eyes the redraw is clearly nearer the face's own skin colour than the photo is: makeup
+    the person wore there, taken off. New colour painted there (eyeshadow run under the eye) is not taken."""
+    o = np.asarray(original.convert("RGB"), np.float32)
+    g = np.asarray(new.convert("RGB"), np.float32)
+    fm = np.asarray(face.convert("L")) > 127
+    skin = fm & ~(np.asarray(features.convert("L")) > 127) & ~(np.asarray(under_eyes(face, eyes)) > 20)
+    if skin.sum() < 100:
+        return Image.new("L", original.size, 0)
+    tone = np.median(g[skin], axis=0)
+    gain = np.linalg.norm(o - tone, axis=-1) - np.linalg.norm(g - tone, axis=-1)
+    f = float(np.sqrt(fm.sum()))
+    take = _blur(np.clip((gain - 8) / 16, 0, 1), max(1.0, f / 80))
+    band = np.asarray(under_eyes(face, eyes), np.float32)
+    band *= 1 - np.clip(_blur((np.asarray(eyes.convert("L")) > 127).astype(np.float32), max(1.0, f / 100)) * 2, 0, 1)
+    return Image.fromarray(np.clip(take * band + 0.5, 0, 255).astype(np.uint8), "L")
+
+
 def add_grain(new: Image.Image, original: Image.Image, face: Image.Image, features: Image.Image) -> Image.Image:
     """`new` (redrawn clean skin, the same size as `original`) with the original's finest skin grain, its spots
     healed first."""
@@ -129,4 +174,5 @@ def add_grain(new: Image.Image, original: Image.Image, face: Image.Image, featur
     healed = heal(rgb, spot, skin, f) if spot.max() > 0.05 else rgb
     s = max(0.8, f * GRAIN)
     grain = (healed - _blur(healed, s)) - (g - _blur(g, s))
-    return Image.fromarray((np.clip(g + 0.8 * grain, 0, 1) * 255 + 0.5).astype(np.uint8))
+    # on the skin only: lips, brows and eyes keep what the model drew (lipstick, liner)
+    return Image.fromarray((np.clip(g + 0.8 * grain * skin[..., None], 0, 1) * 255 + 0.5).astype(np.uint8))
