@@ -1,5 +1,5 @@
 """The Style panel: thumbnails of each style under the bar, in tabs (Photo, Portrait, Product, Art, Design, Eras, Yours, then
-Angles); click one to turn it on, Off (first in every tab) or clicking it again turns it off, Clear all turns off both. An angle is chosen apart from the style and
+Angles, in sections: height, turning round the subject, how close, lens); click one to turn it on, Off (first in every tab) or clicking it again turns it off, Clear all turns off both. An angle is chosen apart from the style and
 adds to it. Opens on the active style's tab. Closes on a choice,
 Escape, a click elsewhere or when the app loses focus, like the bar's menus."""
 from __future__ import annotations
@@ -36,6 +36,27 @@ def groups(every: list[tuple[str, str]]) -> list[tuple[str, list[tuple[str, str]
     tabs = [(t, [s for s in every if kind(s[0]) == t])
             for t in ("Photo", "Portrait", "Product", "Art", "Design", "Eras", "Yours")]
     return [(t, off + g) for t, g in tabs if g] + [(ANGLES_TAB, off + styles.ANGLES)]
+
+
+def layout(members: list[tuple[str, str]], cols: int, angles: bool = False) -> list[tuple[int, int, object]]:
+    """(row, column, tile or heading) for a tab's grid. Angles: Off on its own row, then each section of
+    styles.ANGLE_GROUPS under its heading (a str), every section starting a new row."""
+    if not angles:
+        return [(i // cols, i % cols, m) for i, m in enumerate(members)]
+    by_name = dict(members)
+    out, row = [], 0
+    if style_thumbs.OFF in by_name:
+        out.append((0, 0, (style_thumbs.OFF, by_name[style_thumbs.OFF])))
+        row = 1
+    for title, names in styles.ANGLE_GROUPS:
+        tiles = [(n, by_name[n]) for n in names if n in by_name]
+        if not tiles:
+            continue
+        out.append((row, 0, title))
+        row += 1
+        out += [(row + i // cols, i % cols, t) for i, t in enumerate(tiles)]
+        row += -(-len(tiles) // cols)
+    return out
 
 
 def grid_size(screen_w: int, room: int, most: int) -> tuple[int, int, int]:
@@ -104,9 +125,14 @@ class StylePanel(tk.Toplevel):
         for tab, members in tabs:
             page = tk.Frame(stack, bg=p.chrome)
             page.grid(row=0, column=0, sticky="nw")  # measured below, then only the shown tab stays
-            for i, (name, text) in enumerate(members):
-                self._tile(page, name, text, tab == ANGLES_TAB).grid(row=i // cols, column=i % cols,
-                                                  padx=(0 if i % cols == 0 else px(GAP), 0), pady=(0, px(GAP)), sticky="n")
+            for row, col, item in layout(members, cols, tab == ANGLES_TAB):
+                if isinstance(item, str):  # a section heading over the tiles that follow
+                    tk.Label(page, text=item, bg=p.chrome, fg=p.text_dim, font=fonts["small"], anchor="w").grid(
+                        row=row, column=0, columnspan=cols, sticky="w", pady=(px(4), px(4)))
+                    continue
+                name, text = item
+                self._tile(page, name, text, tab == ANGLES_TAB).grid(row=row, column=col,
+                                                  padx=(0 if col == 0 else px(GAP), 0), pady=(0, px(GAP)), sticky="n")
             self.pages[tab] = page
             if tab == ANGLES_TAB:  # set apart: an angle is added on top of the look, not instead of it
                 tk.Frame(bar_row, bg=p.separator, width=max(1, px(1)), height=px(20)).pack(side="left", padx=(px(4), px(8)))

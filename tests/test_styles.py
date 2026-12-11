@@ -269,3 +269,25 @@ def test_gothic_storybook_is_an_art_style_about_the_subject_only():
     assert tab_of("Gothic storybook", styles.DEFAULT_STYLES) == "Art"
     assert "the subject" in text and "everyone" not in text and "character" not in text  # those added people
     assert styles.styled("a swamp witch", "Gothic storybook") == f"{text} a swamp witch"
+
+
+def test_every_angle_is_in_exactly_one_section_in_the_same_order():
+    names = [n for n, _ in styles.ANGLES]
+    assert [n for _, ns in styles.ANGLE_GROUPS for n in ns] == names
+
+
+def test_the_angles_tab_shows_off_then_each_section_under_its_heading():
+    from genfill import style_thumbs
+    from genfill.style_panel import layout
+    members = [(style_thumbs.OFF, "")] + styles.ANGLES
+    got = layout(members, 6, angles=True)
+    assert got[0] == (0, 0, (style_thumbs.OFF, ""))
+    headings = [(r, item) for r, _, item in got if isinstance(item, str)]
+    assert [h for _, h in headings] == [t for t, _ in styles.ANGLE_GROUPS]
+    tiles = [item[0] for _, _, item in got[1:] if not isinstance(item, str)]
+    assert tiles == [n for n, _ in styles.ANGLES]
+    cells = [(r, c) for r, c, item in got if not isinstance(item, str)]
+    assert len(cells) == len(set(cells))                       # no two tiles in one cell
+    assert all(r not in {hr for hr, _ in headings} for r, _ in cells)  # headings have their own rows
+    # the other tabs stay a plain grid
+    assert layout(members[:8], 6) == [(i // 6, i % 6, m) for i, m in enumerate(members[:8])]

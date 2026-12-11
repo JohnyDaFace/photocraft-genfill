@@ -338,12 +338,15 @@ ERAS = {"Victorian", "1920s", "1950s", "1970s", "Retro-futurism", "Future"}
 # camera angles: on their own in the panel, and they add to the style that's on (angle first, then the look).
 # Eye level to From behind walk round the subject in steps, so they stay together and in this order.
 ANGLES = [
+    # Height & tilt
     ("Low angle", "Shot from a low angle looking up at the subject, making it look tall, heroic and powerful."),
     ("High angle", "Shot from a high angle, the camera above head height looking down at the subject."),
     ("Bird's-eye", "Bird's-eye view shot from directly overhead, looking straight down at the scene."),
     ("Worm's-eye", "Extreme worm's-eye view from ground level looking steeply up, with dramatic perspective."),
+    ("Drone aerial", "Aerial drone photograph from high above at an angle, showing the subject and its "
+                     "surroundings from the sky."),
     ("Dutch tilt", "Dramatic Dutch angle, the camera tilted so the horizon runs diagonally across the frame."),
-    ("Close-up", "Tight close-up shot with the camera very near, the subject filling the frame."),
+    # Turn round the subject
     ("Eye level", "Shot straight on at eye level, the camera at the subject's height, natural and direct."),
     ("Three-quarter", "Shot from a three-quarter angle, the subject turned partly away from the camera, showing "
                       "both its front and one side."),
@@ -352,23 +355,32 @@ ANGLES = [
     ("Three-quarter back", "Rear three-quarter view: the camera halfway between the side and the back, showing "
                            "the back, one shoulder and the side of the face."),
     ("From behind", "Shot from behind the subject, looking past them at what they face."),
+    # How close
+    ("Extreme close-up", "Extreme close-up of one detail, filling the whole frame, tiny textures sharp and "
+                         "everything else out of frame."),
+    ("Close-up", "Tight close-up shot with the camera very near, the subject filling the frame."),
+    ("Medium shot", "Medium shot framing the subject from the waist up, with some of the place around them."),
+    ("Full body", "Full-length shot showing the whole subject from head to toe, with space above and below."),
     ("Wide shot", "Wide establishing shot from far away, the subject small within a large scene that shows the "
                   "whole place."),
+    # Lens & point of view
+    ("Telephoto", "Shot from far away with a long telephoto lens: compressed perspective, the background large "
+                  "and close behind the subject, very soft background blur."),
     ("Fisheye", "Ultra-wide fisheye lens shot from up close, strongly curved edges, energetic action-sports feel."),
-    ("Drone aerial", "Aerial drone photograph from high above at an angle, showing the subject and its "
-                     "surroundings from the sky."),
     ("Over the shoulder", "Over-the-shoulder shot from just behind one person, their shoulder and the back of "
                           "their head blurred in the foreground, looking at what they see."),
     ("Point of view", "First-person point-of-view shot, as seen through the eyes of someone in the scene, their "
                       "hands visible at the bottom of the frame."),
-    ("Medium shot", "Medium shot framing the subject from the waist up, with some of the place around them."),
-    ("Full body", "Full-length shot showing the whole subject from head to toe, with space above and below."),
-    ("Extreme close-up", "Extreme close-up of one detail, filling the whole frame, tiny textures sharp and "
-                         "everything else out of frame."),
-    ("Telephoto", "Shot from far away with a long telephoto lens: compressed perspective, the background large "
-                  "and close behind the subject, very soft background blur."),
     ("Through the frame", "Shot through something in the foreground, a doorway, leaves or a window frame, that "
                           "frames the subject and is softly out of focus."),
+]
+
+# The Angles tab's sections, in order (every angle in exactly one)
+ANGLE_GROUPS = [
+    ("Height & tilt", ["Low angle", "High angle", "Bird's-eye", "Worm's-eye", "Drone aerial", "Dutch tilt"]),
+    ("Turn round the subject", ["Eye level", "Three-quarter", "Side profile", "Three-quarter back", "From behind"]),
+    ("How close", ["Extreme close-up", "Close-up", "Medium shot", "Full body", "Wide shot"]),
+    ("Lens & point of view", ["Telephoto", "Fisheye", "Over the shoulder", "Point of view", "Through the frame"]),
 ]
 # The last sentence: without it a small dog by a woman went missing in 5 of 8 angle changes, with it in 1 of 8
 KEEP_ANGLE = ("Keep the same people, faces, clothes, objects and place, seen from this new camera angle. "

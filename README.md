@@ -351,11 +351,14 @@ versions that keep its layout and vary the details; the one you picked stays as 
 - **Design**: Art Deco, Art Nouveau, Bauhaus, Minimalist, Vintage poster: graphic looks from design movements.
 - **Eras**: Victorian, 1920s, 1950s, 1970s, Retro-futurism, Future: the clothes, the setting and the photography of the time.
 
-- **Angles** (21): Low angle, High angle, Bird's-eye, Worm's-eye, Dutch tilt, Close-up, Eye level, Three-quarter,
-  Side profile, Three-quarter back, From behind, Wide shot, Fisheye, Drone aerial, Over the shoulder, Point of view,
-  Medium shot, Full body, Extreme close-up, Telephoto, Through the frame. Eye level to From behind walk round the
-  subject in steps: front, front and side, side, back and side, back. An angle is chosen on its own and **adds to the style**: the bar shows both,
-  for example *Cinematic · Low angle*. On a photo with nothing typed it shows the same people and place from the
+- **Angles** (21), in four sections in the tab:
+  - *Height & tilt*: Low angle, High angle, Bird's-eye, Worm's-eye, Drone aerial, Dutch tilt.
+  - *Turn round the subject*: Eye level, Three-quarter, Side profile, Three-quarter back, From behind: front, front
+    and side, side, back and side, back.
+  - *How close*: Extreme close-up, Close-up, Medium shot, Full body, Wide shot.
+  - *Lens & point of view*: Telephoto, Fisheye, Over the shoulder, Point of view, Through the frame.
+
+  An angle is chosen on its own and **adds to the style**: the bar shows both, for example *Cinematic · Low angle*. On a photo with nothing typed it shows the same people and place from the
   new angle (with Studio white the bottle turns, it doesn't become a straight top-down shot).
 
 Click one and it stays on, with its name on the bar, until you click it again or pick *Off*; *Clear all* at the
